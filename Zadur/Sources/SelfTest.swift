@@ -68,7 +68,8 @@ enum SelfTest {
             armWatchdog(seconds: 120)
             Task { @MainActor in await runTyping() }
         } else if let flag = args.firstIndex(of: "--selftest-book"), args.indices.contains(flag + 1) {
-            armWatchdog(seconds: 120)
+            // A whole novel with every export: Buddenbrooks (235,000 words) takes 91 s on an M-series Mac.
+            armWatchdog(seconds: 600)
             let source = URL(fileURLWithPath: args[flag + 1])
             Task { @MainActor in await runBookFlow(source: source) }
         }
@@ -625,6 +626,7 @@ enum SelfTest {
         let sourceGit = Git(directory: source)
         let sourceHeadBefore = await sourceGit.headCommit()
         let sourceStatusBefore = (try? await sourceGit.run(["status", "--porcelain"]).string) ?? "?"
+        let sourceFilesBefore = fileFingerprint(source)
 
         // Import
         let start = Date()
@@ -868,7 +870,12 @@ enum SelfTest {
         await session.select(first)
         let prose = (try? await editor.text()) ?? ""
         let nameRegex = try! NSRegularExpression(pattern: #"(?<![\p{L}])\p{Lu}\p{Ll}{3,}(?![\p{L}])"#)
+        // Not a word inside a comment (the Word comment placed above sits at the very start):
+        // comments are no appearances.
+        let comments = try! NSRegularExpression(pattern: #"\{>>[^\n]*?<<\}"#)
+            .matches(in: prose, range: NSRange(location: 0, length: (prose as NSString).length)).map(\.range)
         let candidates = nameRegex.matches(in: prose, range: NSRange(location: 1, length: max(0, (prose as NSString).length - 1)))
+            .filter { word in !comments.contains { NSIntersectionRange($0, word.range).length > 0 } }
         if let name = candidates.dropFirst(2).first {
             await editor.select(from: name.range.location, to: name.range.location + name.range.length)
             let entry = await session.wikiEntryFromSelection()
@@ -1210,10 +1217,28 @@ enum SelfTest {
         // Close (writes and snapshots), then the source must be untouched.
         await model.closeBook()
         check(await sourceGit.headCommit() == sourceHeadBefore, "sourceHeadUnchanged")
-        check(((try? await sourceGit.run(["status", "--porcelain"]).string) ?? "") == sourceStatusBefore, "sourceStatusUnchanged")
+        // A source without git has no status ("?" both times); its files are compared instead.
+        check(((try? await sourceGit.run(["status", "--porcelain"]).string) ?? "?") == sourceStatusBefore, "sourceStatusUnchanged")
+        check(fileFingerprint(source) == sourceFilesBefore, "sourceFilesUnchanged")
         report["versionsInBook"] = (try? await Git(directory: destination).log().count) ?? 0
 
         finish(report, failures: failures)
+    }
+
+    /// Size and modification date of every file in a folder, by relative path. `.git` is left
+    /// out: git itself may refresh its index, and the history is checked through git.
+    static func fileFingerprint(_ folder: URL) -> [String: String] {
+        let fm = FileManager.default
+        guard let paths = fm.enumerator(atPath: folder.path) else { return [:] }
+        var result: [String: String] = [:]
+        while let path = paths.nextObject() as? String {
+            if path == ".git" { paths.skipDescendants(); continue }
+            let attributes = (try? fm.attributesOfItem(atPath: folder.appendingPathComponent(path).path)) ?? [:]
+            let size = (attributes[.size] as? NSNumber)?.intValue ?? -1
+            let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            result[path] = "\(size) \(modified)"
+        }
+        return result
     }
 }
 
