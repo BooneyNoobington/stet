@@ -10,6 +10,23 @@ extension BookSession {
         notes = book.notes()
     }
 
+    /// Tells the editor whose comments new ones are: in someone else's book, the writer's.
+    func pushCommentAuthor() async {
+        readerName = await book.readerName(fallback: NSFullUserName())
+        markedOwnBook = CriticMarkup.OwnBookMark.isSet(in: book.url)
+        await editor.setCommentAuthor(commentAuthor)
+    }
+
+    /// "It's my book" (written under another name) on this Mac, or not any more.
+    func setOwnBook(_ own: Bool) async {
+        do {
+            try CriticMarkup.OwnBookMark.set(own, in: book.url)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        await pushCommentAuthor()
+    }
+
     func jump(to note: NoteItem) async {
         await select(note.sceneID)
         await editor.select(from: note.from, to: note.to)

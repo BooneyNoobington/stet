@@ -18,6 +18,9 @@ public enum SceneStatus: String, CaseIterable, Identifiable {
 /// The front matter is kept byte for byte unless a property is changed, so opening and
 /// saving a scene never produces a diff by itself.
 public struct SceneFile: Equatable {
+    /// Where a book keeps its scenes.
+    public static let folder = "scenes"
+
     public let id: String
     public var body: String
     private var meta: Node.Mapping

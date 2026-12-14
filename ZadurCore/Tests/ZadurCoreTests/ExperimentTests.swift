@@ -257,6 +257,43 @@ final class ExperimentTests: TempDirTestCase {
         XCTAssertTrue(book.manifest.sceneIDs.contains(c), "a kept scene is back in the book")
     }
 
+    func testSceneDeletedInExperimentButEditedInMainKeepsItsPlace() async throws {
+        let book = try await makeBook()
+        let (a, b, c) = ids(book)
+        let branch = try await book.startExperiment(named: "Kürzung", carryChanges: false)
+        try book.deleteScene(a)
+        try book.deleteScene(b)
+        try await book.saveVersion()
+        try await book.switchTo("main")
+        try edit(book, a, "A lebt weiter.\n")
+        try edit(book, b, "B lebt weiter.\n")
+        try await book.saveVersion()
+
+        let result = try await book.adopt(branch)
+        guard case .conflicts(let conflicts) = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(conflicts.map(\.kind), [.deletedInExperiment, .deletedInExperiment])
+        for conflict in conflicts { try await book.resolve(conflict.path, with: .keep) }
+        try await book.finishAdoption()
+        XCTAssertEqual(book.manifest.chapters.map(\.sceneIDs), [[a, b], [c]], "kept scenes stay where they were")
+        XCTAssertEqual(try body(book, a), "A lebt weiter.\n")
+    }
+
+    func testQuotationMarksSurviveAMerge() async throws {
+        let book = try await makeBook()
+        let c1 = book.manifest.chapters[0].id
+        let branch = try await book.startExperiment(named: "Anführungszeichen", carryChanges: false)
+        try book.updateManifest { $0.quotes = .en }
+        try await book.saveVersion()
+        try await book.switchTo("main")
+        try book.updateManifest { $0.updateChapter(c1) { $0.title = "Eins (neu)" } }
+        try await book.saveVersion()
+
+        let result = try await book.adopt(branch)
+        guard case .adopted = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(book.manifest.quotes, .en)
+        XCTAssertEqual(book.manifest.chapters[0].title, "Eins (neu)")
+    }
+
     func testAdoptSelectedScenes() async throws {
         let book = try await makeBook()
         let (a, b, _) = ids(book)
@@ -303,6 +340,48 @@ final class MergeHelperTests: XCTestCase {
         // A new entry follows its predecessor, wherever the other side moved it.
         XCTAssertEqual(Manifest.mergeList(base: ["a", "b", "c"], ours: ["c", "a", "b"], theirs: ["a", "b", "c", "x"]), ["c", "x", "a", "b"])
         XCTAssertEqual(Manifest.mergeList(base: ["a", "b"], ours: ["a", "b", "o"], theirs: ["t", "b"]), ["t", "b", "o"])
+    }
+
+    /// A manifest that says something about everything there is to say.
+    private func manifest(_ name: String, year: Int, quotes: QuoteStyle, goal: Int) -> Manifest {
+        var m = Manifest(title: name, authors: [name], language: name, year: year, structure: [
+            .part(Part(id: "p1", title: name, chapters: [Chapter(id: "c1", title: name, sceneIDs: ["s1", name], facts: [Fact("Ort", name)])], facts: [Fact("Datum", name)])),
+        ])
+        m.format = year
+        m.quotes = quotes
+        m.cover = name
+        m.epubCSS = name
+        m.factFields = [name]
+        m.words = [name]
+        m.wordGoal = goal
+        m.unknown = (try? Manifest.parse("title: x\nneu: \(name)"))?.unknown ?? []
+        return m
+    }
+
+    func testEverySettingIsMerged() {
+        let old = manifest("Alt", year: 1, quotes: .de, goal: 1), new = manifest("Neu", year: 2, quotes: .en, goal: 2)
+        // A field added later belongs into these manifests, and into `merge`.
+        for (a, b) in zip(Mirror(reflecting: old).children, Mirror(reflecting: new).children) {
+            XCTAssertNotEqual("\(a.value)", "\(b.value)", "\(a.label ?? "?") isn't tried here")
+        }
+        XCTAssertEqual(Manifest.merge(base: old, ours: old, theirs: new), new, "what the other side changed")
+        XCTAssertEqual(Manifest.merge(base: old, ours: new, theirs: old), new, "what this side changed")
+        XCTAssertEqual(Manifest.merge(base: old, ours: new, theirs: new), new, "what both changed alike")
+    }
+
+    /// Imported branches have no manifest in common.
+    func testSettingsWithoutACommonAncestor() {
+        let ours = manifest("Hier", year: 2, quotes: .de, goal: 1), theirs = manifest("Dort", year: 1, quotes: .en, goal: 2)
+        let bare = Manifest(title: "Hier", authors: [], language: "Hier", structure: ours.structure)
+        func settings(_ m: Manifest) -> Manifest { var m = m; m.structure = []; m.words = nil; return m }
+        XCTAssertEqual(settings(Manifest.merge(base: nil, ours: ours, theirs: theirs)), settings(ours), "the main version's")
+        XCTAssertEqual(settings(Manifest.merge(base: nil, ours: ours, theirs: bare)), settings(ours), "nothing lost")
+        XCTAssertEqual(settings(Manifest.merge(base: nil, ours: bare, theirs: ours)), settings(ours), "nothing lost")
+        let both = Manifest.merge(base: nil, ours: ours, theirs: theirs)
+        XCTAssertEqual(both.chapters[0].title, "Hier")
+        XCTAssertEqual(both.chapters[0].facts, [Fact("Ort", "Hier")])
+        XCTAssertEqual(both.structure.map(\.id), ["p1"])
+        XCTAssertEqual(Set(both.sceneIDs), ["s1", "Hier", "Dort"])
     }
 
     func testParseConflictMarkers() {

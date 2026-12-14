@@ -38,6 +38,29 @@ final class TimelineTests: TempDirTestCase {
         XCTAssertEqual(Manifest.merge(base: base, ours: ours, theirs: base).chapters[0].facts, [Fact("Datum", "1999")])
     }
 
+    /// The rules the Mac's inspector and the phone's details sheet both use.
+    func testFactRulesBothAppsShare() async throws {
+        let book = try await Book.create(at: temp.appendingPathComponent("Fakten.crea"), title: "Fakten", author: "Test")
+        let manifest = book.manifest
+        var scene = try book.readScene(manifest.sceneIDs[0])
+        scene.factList = [Fact("Wetter", "Regen"), Fact("Ort", "Steg")]
+        XCTAssertEqual(manifest.factRows(for: scene),
+                       [Fact("Datum", ""), Fact("Uhrzeit", ""), Fact("Ort", "Steg"), Fact("Perspektive", ""), Fact("Wetter", "Regen")],
+                       "the book's fields first, then the scene's extra ones")
+        manifest.setFact("Datum", to: "14.3.1953", in: &scene)
+        XCTAssertEqual(scene.factList.map(\.key), ["Datum", "Ort", "Wetter"], "in the book's order")
+        manifest.setFact("Ort", to: " ", in: &scene)
+        XCTAssertEqual(scene.factList.map(\.key), ["Datum", "Wetter"], "an emptied field isn't written")
+
+        XCTAssertEqual(Fact.setting("Ort", to: "See", in: [Fact("Datum", "1953")]), [Fact("Datum", "1953"), Fact("Ort", "See")])
+        XCTAssertEqual(Fact.setting("Datum", to: "", in: [Fact("Datum", "1953")]), [])
+
+        var withChapter = manifest
+        withChapter.updateChapter(manifest.chapters[0].id) { $0.facts = [Fact("Ort", "[[Hafen]]")] }
+        XCTAssertEqual(withChapter.inheritedFact("Ort", forScene: scene.id), "Hafen")
+        XCTAssertNil(withChapter.inheritedFact("Datum", forScene: scene.id))
+    }
+
     func testTimelineShowsFlashbacks() async throws {
         let book = try await SampleBook.create(at: temp.appendingPathComponent("Beispiel.crea"))
         let timeline = book.timeline()

@@ -285,3 +285,15 @@ body {
   box-shadow: 0 0 0 1px var(--zadur-find-current);
   color: #1d1a16;
 }
+
+/* Narrow screens ----------------------------------------------------------- */
+/* Zadur mobile sets this class on a phone: the comments' margin doesn't fit beside the text.
+   Their markers stay, and a comment shows in the text when the cursor is next to it. */
+
+html.zadur-narrow .cm-editor .cm-scroller {
+  padding: 0 20px !important;
+}
+
+html.zadur-narrow .zadur-comment-rail {
+  display: none;
+}

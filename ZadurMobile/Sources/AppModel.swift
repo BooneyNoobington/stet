@@ -1,0 +1,1409 @@
+import Foundation
+import Observation
+import SwiftUI
+import UIKit
+
+struct SceneRow: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let words: Int
+    var status: SceneStatus? = nil
+}
+
+/// A book in the library.
+struct LocalBook: Identifiable, Hashable {
+    let url: URL
+    /// False while the book is only on this device.
+    let hasServer: Bool
+    var id: URL { url }
+    var name: String { url.deletingPathExtension().lastPathComponent }
+}
+
+/// What the server sheet is for.
+/// A sync that needs a login first.
+struct LoginRequest: Identifiable {
+    let address: String
+    let problem: LoginError.Problem
+    var server: String { ServerLogins.server(of: address)?.name ?? address }
+    var id: String { address }
+}
+
+enum ServerTask: Identifiable {
+    /// Get a book from a server.
+    case load
+    /// Give the open book a server.
+    case connect
+    var id: Self { self }
+}
+
+struct ChapterRow: Identifiable {
+    let id: String
+    let title: String
+    /// The part's title on its first chapter.
+    let partTitle: String?
+    let scenes: [SceneRow]
+}
+
+/// The app's state. Git work runs one operation at a time on a background queue.
+@MainActor @Observable
+final class AppModel {
+    var address: String {
+        didSet {
+            UserDefaults.standard.set(address, forKey: "address")
+            fillLogin()
+        }
+    }
+    var sshUser: String { didSet { UserDefaults.standard.set(sshUser, forKey: "sshUser") } }
+    /// The server sheet's login, for an HTTPS address: filled from the keychain when this device
+    /// has one for that server, and kept there once the server took it.
+    var loginName = ""
+    var loginPassword = ""
+    @ObservationIgnored private var loginFilledFor: ServerLogins.Server?
+    /// The server refused to sync without a (new) login: the login sheet, while it is open.
+    var loginRequest: LoginRequest?
+    /// Who writes on this device; in every version made here.
+    var authorName: String {
+        didSet {
+            UserDefaults.standard.set(authorName, forKey: "authorName")
+            pushCommentAuthor()
+        }
+    }
+    var authorEmail: String { didSet { UserDefaults.standard.set(authorEmail, forKey: "authorEmail") } }
+    var author: Author? { Author(name: authorName, email: authorEmail) }
+    /// The writer was asked who they are in this run of the app (and may have said "later").
+    var askedForAuthor = false
+
+    /// A book the writer wants to delete from this device, and what would be lost with it.
+    struct Deletion: Identifiable {
+        let url: URL
+        let warning: String
+        var id: URL { url }
+    }
+    var deletion: Deletion?
+    /// The server sheet, while it is open.
+    var serverTask: ServerTask?
+
+    /// A scene or chapter whose title the writer is changing.
+    struct Renaming {
+        enum Kind { case scene, chapter }
+        let kind: Kind
+        let id: String
+        var title: String
+    }
+    var renaming: Renaming?
+
+    /// Whose details the details sheet shows: a scene's (with its chapter and part) or a chapter's.
+    struct DetailsTarget: Identifiable {
+        let sceneID: String?
+        let chapterID: String
+        var id: String { sceneID ?? chapterID }
+    }
+    var details: DetailsTarget?
+    /// A wiki entry to open once the details sheet has gone.
+    @ObservationIgnored var wikiAfterDetails: String?
+
+    /// A merge with the server's version that needs the writer, and what they decided so far.
+    struct OpenMerge {
+        let merge: ServerMerge
+        var decisions: MergeDecisions
+
+        /// Places still to decide.
+        var openCount: Int {
+            merge.conflicts.reduce(0) { count, conflict in
+                guard case .text(let segments) = conflict.kind else { return count + (decisions.isResolved(conflict) ? 0 : 1) }
+                return count + segments.indices.filter {
+                    if case .conflict = segments[$0] { decisions.passages[conflict.path]?[$0] == nil } else { false }
+                }.count
+            }
+        }
+    }
+    private(set) var openMerge: OpenMerge?
+
+    private(set) var bookTitle: String?
+    /// False while the open book is only on this device.
+    private(set) var hasServer = false
+    private(set) var chapters: [ChapterRow] = []
+    private(set) var totalWords = 0
+    private(set) var versions: [GitRepository.Commit] = []
+    private(set) var status = ""
+    private(set) var busy = false
+    /// Git may change the scenes' files (syncing, merging, loading): nothing is typed meanwhile.
+    private(set) var changingFiles = false
+    /// Timings and events, newest first.
+    private(set) var log: [String] = []
+    private(set) var publicKey = ""
+    private(set) var localBooks: [LocalBook] = []
+    var selectedSceneID: String?
+    /// Goes up whenever the book is read again (after saving or syncing), so editors reload.
+    private(set) var revision = 0
+
+    /// `status` tells of something that went wrong.
+    @ObservationIgnored private var isProblem = false
+    @ObservationIgnored private var book: MobileBook?
+    /// The writing pane (the Mac's editor), made when the first scene opens.
+    @ObservationIgnored private var madeEditor: WebEditor?
+    /// The scene in the editor, and its text as last loaded or written to disk.
+    @ObservationIgnored private var editorSceneID: String?
+    @ObservationIgnored private var editorBody: String?
+    /// Typed since the editor's text was last written to disk.
+    @ObservationIgnored private var editorDirty = false
+    @ObservationIgnored private var pendingWrite: Task<Void, Never>?
+    /// Takes a snapshot every ten minutes while a book is open, as the Mac does.
+    @ObservationIgnored private var snapshotTimer: Task<Void, Never>?
+    private static let snapshotInterval: Duration = .seconds(10 * 60)
+    /// The open scene's versions and snapshots, while the Verlauf shows them.
+    private(set) var sceneHistory: SceneHistory?
+    /// The book's wiki, by kind and title (notes are entries of the kind "Notiz").
+    private(set) var wiki: [WikiEntry] = []
+    var showsWiki = false
+    /// The wiki's open entries (a NavigationStack path of entry IDs).
+    var wikiPath: [String] = []
+    /// A passage to show once its scene is open: a wiki name's first mention ("Kommt vor in"),
+    /// or a comment from the list.
+    @ObservationIgnored private var pendingPassage: (sceneID: String, range: NSRange)?
+    /// The book's comments and TODOs, in reading order, while the list shows them.
+    private(set) var notes: [NoteItem] = []
+    var showsComments = false
+    @ObservationIgnored private var wikiTermsTask: Task<Void, Never>?
+    /// The spelling check of the open book (iOS's dictionaries, the Mac's rules).
+    @ObservationIgnored private var spelling: SpellChecker?
+    @ObservationIgnored private var spellCheckTask: Task<Void, Never>?
+    /// "Ignorieren": until the book is closed.
+    @ObservationIgnored private var ignoredWords: Set<String> = []
+    @ObservationIgnored private var currentHints: [SpellingHint] = []
+    /// Checks put off while iOS loads its dictionaries (see `SpellChecker.isReady`).
+    @ObservationIgnored private var spellingRetries = 0
+    /// Marks unknown words in the text (on by default, as on the Mac).
+    var checkSpelling = UserDefaults.standard.object(forKey: "checkSpelling") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(checkSpelling, forKey: "checkSpelling")
+            scheduleSpellCheck(after: .zero)
+        }
+    }
+    @ObservationIgnored private var writing: Task<Void, Never>?
+    @ObservationIgnored private static let queue = DispatchQueue(label: "zadur.git", qos: .userInitiated)
+
+    init() {
+        address = UserDefaults.standard.string(forKey: "address") ?? ""
+        sshUser = UserDefaults.standard.string(forKey: "sshUser") ?? ""
+        authorName = UserDefaults.standard.string(forKey: "authorName") ?? ""
+        authorEmail = UserDefaults.standard.string(forKey: "authorEmail") ?? ""
+        publicKey = (try? DeviceKey.load().publicOpenSSH) ?? ""
+        try? FileManager.default.createDirectory(at: Self.booksFolder, withIntermediateDirectories: true)
+        // The public key as a file too, so it can be read from the Files app (and, in the simulator, from the Mac).
+        try? Data((publicKey + "\n").utf8).write(to: Self.documents.appendingPathComponent("zadur-mobile.pub"))
+        refreshLocalBooks()
+    }
+
+    // MARK: Places
+
+    static var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+    /// The books' working copies: in the app's own container ("On My iPad › Zadur" in Files),
+    /// not in iCloud Drive (see docs/mobile-spike.md).
+    static var booksFolder: URL { documents.appendingPathComponent("Books", isDirectory: true) }
+    static var hostKeysURL: URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        return support.appendingPathComponent("known_hosts.json")
+    }
+
+    static func bookName(for address: String) -> String {
+        var name = address.split(whereSeparator: { $0 == "/" || $0 == ":" }).last.map(String.init) ?? "Buch"
+        if name.hasSuffix(".git") { name = String(name.dropLast(4)) }
+        if !name.hasSuffix(".crea") { name += ".crea" }
+        return name
+    }
+
+    /// `buch.crea`, or `buch 2.crea` if there is one already: a book on this device is never replaced.
+    nonisolated static func freeLocation(for name: String, in folder: URL) -> URL {
+        let base = (name as NSString).deletingPathExtension
+        var url = folder.appendingPathComponent(base + ".crea")
+        var number = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = folder.appendingPathComponent("\(base) \(number).crea")
+            number += 1
+        }
+        return url
+    }
+
+    func refreshLocalBooks() {
+        localBooks = ((try? FileManager.default.contentsOfDirectory(at: Self.booksFolder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "crea" }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .map { LocalBook(url: $0, hasServer: (try? GitRepository.open($0))?.originAddress != nil) }
+    }
+
+    /// The folder name for a book titled `title` (no slashes, no hidden files).
+    nonisolated static func folderName(for title: String) -> String {
+        let name = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        return name.isEmpty ? "Neues Buch" : name
+    }
+
+    /// "iPhone" or "iPad", for "only on this iPhone".
+    static var deviceName: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+
+    /// How to log in at `address`: over HTTPS with `login` or the one kept for that server,
+    /// over SSH with this device's key.
+    func credentials(for address: String, login: ServerLogin? = nil) -> GitCredentials {
+        if ServerLogins.server(of: address) != nil {
+            let login = login ?? ServerLogins.login(for: address)
+            return GitCredentials(userName: login?.name, password: login?.password)
+        }
+        let key = try? DeviceKey.load()
+        return GitCredentials(userName: sshUser.isEmpty ? nil : sshUser, sshPrivateKey: key?.privatePEM, sshPublicKey: key?.publicOpenSSH)
+    }
+
+    /// The login typed in the server sheet, for an HTTPS address.
+    private var sheetLogin: ServerLogin? {
+        guard ServerLogins.server(of: address) != nil, !loginPassword.isEmpty else { return nil }
+        return ServerLogin(name: loginName.trimmingCharacters(in: .whitespacesAndNewlines), password: loginPassword)
+    }
+
+    /// Fills the sheet's login from the keychain when the address names a server this device
+    /// has one for, and empties what was filled for another server.
+    func fillLogin() {
+        let server = ServerLogins.server(of: address)
+        guard server != loginFilledFor else { return }
+        if loginFilledFor != nil { loginName = ""; loginPassword = "" }
+        loginFilledFor = nil
+        if let server, let login = ServerLogins.login(for: address) {
+            loginName = login.name
+            loginPassword = login.password
+            loginFilledFor = server
+        }
+    }
+
+    /// Keeps a login the server has just taken.
+    private func keep(_ login: ServerLogin?, for address: String) {
+        guard let login else { return }
+        do {
+            try ServerLogins.save(login, for: address)
+            loginFilledFor = ServerLogins.server(of: address)
+        } catch {
+            record("Anmeldung nicht gespeichert: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: Background work
+
+    private func background<T>(_ work: @escaping () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            Self.queue.async { continuation.resume(with: Result { try work() }) }
+        }
+    }
+
+    private func record(_ line: String) {
+        log.insert(line, at: 0)
+        print("ZADUR-SPIKE \(line)")
+    }
+
+    private func timed<T>(_ label: String, _ work: @escaping () throws -> T) async throws -> T {
+        let (value, seconds) = try await background { () throws -> (T, TimeInterval) in
+            let start = Date()
+            let value = try work()
+            return (value, Date().timeIntervalSince(start))
+        }
+        record(String(format: "%@: %.3f s", label, seconds))
+        return value
+    }
+
+    /// `keepsText`: the scenes' files stay as they are (saving a version, sending), so the
+    /// writer can go on typing.
+    private func perform(_ label: String, keepsText: Bool = false, _ action: () async throws -> Void) async {
+        guard !busy else { return }
+        busy = true
+        changingFiles = !keepsText
+        status = label + " …"
+        isProblem = false
+        // Leaving the app doesn't cut off a download or a push: iOS gives it a little more time.
+        let time = BackgroundTime(label)
+        defer {
+            busy = false
+            changingFiles = false
+            time.end()
+            fadeStatus()
+        }
+        do {
+            try await action()
+            if status == label + " …" { status = "" }
+        } catch {
+            status = error.localizedDescription
+            isProblem = true
+            record("\(label) fehlgeschlagen: \(error.localizedDescription)")
+        }
+    }
+
+    /// Good news goes away by itself after a moment; problems stay until the next action.
+    private func fadeStatus() {
+        guard !isProblem else { return }
+        let shown = status
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            if status == shown, !busy, !isProblem { status = "" }
+        }
+    }
+
+    // MARK: Actions
+
+    /// Loads the book at `address`. A book this device already has from there is opened instead,
+    /// never replaced: it may hold versions the server hasn't got. Loading goes to a temporary
+    /// folder first, so a download that fails or isn't a book leaves nothing behind.
+    func loadBook() async {
+        await perform("Laden") {
+            let address = address.trimmingCharacters(in: .whitespacesAndNewlines), login = sheetLogin
+            let credentials = credentials(for: address, login: login)
+            let books = localBooks, folder = Self.booksFolder, name = Self.bookName(for: address)
+            let hostKeysURL = Self.hostKeysURL
+            let existing = try await background {
+                books.first { (try? GitRepository.open($0.url))?.originAddress == address }?.url
+            }
+            if let existing {
+                let book = try await background { try MobileBook(url: existing) }
+                try await show(book)
+                serverTask = nil
+                status = "Das Buch war schon auf diesem Gerät. „Abgleichen“ holt Neues vom Server."
+                return
+            }
+            let book = try await timed("Klonen \(name)") {
+                let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("laden-\(UUID().uuidString)", isDirectory: true)
+                defer { try? FileManager.default.removeItem(at: temporary) }
+                _ = try GitRepository.clone(from: address, to: temporary, context: RemoteContext(credentials: credentials, hostKeys: HostKeyStore(url: hostKeysURL)))
+                guard (try? MobileBook(url: temporary)) != nil else { throw NotABook() }
+                let destination = Self.freeLocation(for: name, in: folder)
+                try FileManager.default.moveItem(at: temporary, to: destination)
+                return try MobileBook(url: destination)
+            }
+            keep(login, for: address)
+            refreshLocalBooks()
+            serverTask = nil
+            try await show(book)
+        }
+    }
+
+    /// Starts a book on this device, without a server, and opens its first scene.
+    func createBook(title: String) async {
+        await perform("Anlegen") {
+            let title = title.trimmingCharacters(in: .whitespacesAndNewlines), author = author
+            let location = Self.freeLocation(for: Self.folderName(for: title), in: Self.booksFolder)
+            let book = try await timed("Buch anlegen") { try MobileBook.create(at: location, title: title.isEmpty ? "Neues Buch" : title, author: author) }
+            refreshLocalBooks()
+            try await show(book)
+            selectedSceneID = book.manifest.sceneIDs.first
+        }
+    }
+
+    /// Gives the open book a server (the address in `address`) and sends it there.
+    func connect() async {
+        guard let book else { return }
+        await persistEditor()
+        await perform("Verbinden", keepsText: true) {
+            let address = address.trimmingCharacters(in: .whitespacesAndNewlines), login = sheetLogin
+            let credentials = credentials(for: address, login: login), author = author, hostKeysURL = Self.hostKeysURL
+            try await timed("Mit Server verbinden") {
+                try book.connect(to: address, author: author, credentials: credentials, hostKeys: HostKeyStore(url: hostKeysURL))
+            }
+            keep(login, for: address)
+            serverTask = nil
+            try await show(book)
+            status = "Verbunden. Das Buch und seine ganze Geschichte sind jetzt auch auf dem Server."
+        }
+    }
+
+    /// Asks before deleting a book from this device (`deletion`), saying what isn't on the server.
+    func askToDelete(_ url: URL) async {
+        let work = try? await background { () throws -> (versions: Int, unsavedChanges: Bool, hasServer: Bool) in
+            let repository = try GitRepository.open(url)
+            let work = try repository.unsentWork()
+            return (work.versions, work.unsavedChanges, repository.originAddress != nil)
+        }
+        let warning: String
+        switch work {
+        case nil:
+            warning = "Ob alles auf dem Server ist, lässt sich nicht feststellen."
+        case (_, _, false)?:
+            warning = "Es ist auf keinem Server: Das Buch und seine ganze Geschichte sind dann verloren."
+        case (0, false, true)?:
+            warning = "Alles darin ist auf dem Server; du kannst es wieder laden."
+        case (let versions, let unsaved, true)?:
+            let parts = [versions == 0 ? nil : versions == 1 ? "1 Version" : "\(versions) Versionen", unsaved ? "ungesicherte Änderungen" : nil]
+            warning = "Nicht auf dem Server und dann verloren: " + parts.compactMap { $0 }.joined(separator: " und ") + "."
+        }
+        deletion = Deletion(url: url, warning: warning)
+    }
+
+    func delete(_ url: URL) {
+        do { try FileManager.default.removeItem(at: url) } catch { status = error.localizedDescription }
+        refreshLocalBooks()
+    }
+
+    func openBook(_ url: URL) async {
+        await perform("Öffnen") {
+            let book = try await timed("Repository öffnen") { try MobileBook(url: url) }
+            try await show(book)
+        }
+    }
+
+    func closeBook() async {
+        await takeSnapshot()
+        snapshotTimer?.cancel()
+        snapshotTimer = nil
+        sceneHistory = nil
+        showsWiki = false
+        wikiPath = []
+        wiki = []
+        spellCheckTask?.cancel()
+        spelling = nil
+        ignoredWords = []
+        currentHints = []
+        showsComments = false
+        notes = []
+        markedOwnBook = false
+        editorSceneID = nil
+        editorBody = nil
+        status = ""
+        openMerge = nil
+        book = nil
+        bookTitle = nil
+        hasServer = false
+        chapters = []
+        versions = []
+        selectedSceneID = nil
+        refreshLocalBooks()
+    }
+
+    /// Reads the table of contents (every scene's title and words, as the sidebar shows them).
+    private func show(_ book: MobileBook) async throws {
+        let (rows, total, versions) = try await timed("Inhaltsverzeichnis (\(book.manifest.sceneIDs.count) Szenen)") {
+            try Self.tableOfContents(book)
+        }
+        self.book = book
+        bookTitle = book.title
+        if snapshotTimer == nil { startSnapshots() }
+        loadWiki()
+        markedOwnBook = CriticMarkup.OwnBookMark.isSet(in: book.url)
+        pushCommentAuthor()
+        _ = editor  // the writing pane takes a moment to start: now, not when the first scene opens
+        hasServer = book.server != nil
+        chapters = rows
+        totalWords = total
+        self.versions = versions
+        revision += 1
+        if let id = selectedSceneID, !book.manifest.sceneIDs.contains(id) { selectedSceneID = nil }
+        record("\(book.title): \(total) Wörter, \(rows.count) Kapitel")
+    }
+
+    nonisolated private static func tableOfContents(_ book: MobileBook) throws -> ([ChapterRow], Int, [GitRepository.Commit]) {
+        let (rows, total) = rows(book, known: [:])
+        return (rows, total, try book.repository.log(limit: 15))
+    }
+
+    /// The contents list as the manifest has it, with the words in all; scenes in `known` aren't
+    /// read again.
+    nonisolated private static func rows(_ book: MobileBook, known: [String: SceneRow]) -> ([ChapterRow], Int) {
+        var rows: [ChapterRow] = []
+        var total = 0
+        func row(_ chapter: Chapter, part: String?) -> ChapterRow {
+            let scenes = chapter.sceneIDs.map { id -> SceneRow in
+                if let row = known[id] {
+                    total += row.words
+                    return row
+                }
+                let scene = try? book.readScene(id)
+                let words = scene.map { TextStats.words(in: $0.body) } ?? 0
+                total += words
+                return SceneRow(id: id, title: scene?.displayTitle ?? "Fehlt: \(id)", words: words, status: scene?.status)
+            }
+            return ChapterRow(id: chapter.id, title: chapter.title, partTitle: part, scenes: scenes)
+        }
+        for node in book.manifest.structure {
+            switch node {
+            case .chapter(let chapter): rows.append(row(chapter, part: nil))
+            case .part(let part):
+                for (index, chapter) in part.chapters.enumerated() { rows.append(row(chapter, part: index == 0 ? part.title : nil)) }
+            }
+        }
+        return (rows, total)
+    }
+
+    var firstSceneID: String? { book?.manifest.sceneIDs.first }
+
+    // MARK: Structure (as the Mac's table of contents)
+
+    /// The chapter of the open scene.
+    var selectedChapterID: String? { selectedSceneID.flatMap { book?.manifest.chapter(containing: $0)?.id } }
+
+    /// Adds an empty scene after `sceneID` in its chapter (without one: at the end of the book) and opens it.
+    func addScene(after sceneID: String?) {
+        guard let manifest = book?.manifest,
+              let chapterID = sceneID.flatMap({ manifest.chapter(containing: $0)?.id }) ?? manifest.chapters.last?.id
+        else { return }
+        addScene(toChapter: chapterID, after: sceneID)
+    }
+
+    /// Adds an empty scene to the chapter, after `sceneID` (or at its end), and opens it.
+    func addScene(toChapter chapterID: String, after sceneID: String? = nil) {
+        var added: String?
+        changeStructure { added = try $0.addScene(toChapter: chapterID, after: sceneID).id }
+        if let added { selectedSceneID = added }
+    }
+
+    /// Adds a chapter with one empty scene, named as on the Mac ("Kapitel 4"), and opens the scene.
+    func addChapter(after chapterID: String?) {
+        var added: String?
+        changeStructure { book in added = try book.addChapter(title: book.manifest.newChapterTitle, after: chapterID).sceneIDs.first }
+        if let added { selectedSceneID = added }
+    }
+
+    /// The writer dragged scenes within a chapter. (The list shows the book's order: it draws a
+    /// chapter anew after each change.)
+    func moveScenes(inChapter chapterID: String, from offsets: IndexSet, to destination: Int) {
+        changeStructure {
+            try $0.updateManifest { manifest in
+                manifest.updateChapter(chapterID) { chapter in
+                    let count = chapter.sceneIDs.count
+                    guard offsets.allSatisfy({ $0 < count }), destination <= count else { return }  // an outdated list
+                    chapter.sceneIDs.move(fromOffsets: offsets, toOffset: destination)
+                }
+            }
+        }
+    }
+
+    func moveScene(_ sceneID: String, toChapter chapterID: String) {
+        changeStructure { try $0.updateManifest { $0.moveScene(sceneID, toChapter: chapterID, at: .max) } }
+    }
+
+    func moveChapter(_ chapterID: String, by offset: Int) {
+        changeStructure { try $0.updateManifest { $0.moveStructureNode(containingChapter: chapterID, by: offset) } }
+    }
+
+    /// Removes the chapter; its scenes join the previous one (or the next).
+    func removeChapter(_ chapterID: String) {
+        changeStructure { try $0.updateManifest { $0.removeChapter(chapterID) } }
+    }
+
+    /// Takes the scene out of the book. Side by side, the next scene opens in its place.
+    func deleteScene(_ id: String, openingNext: Bool) {
+        let order = book?.manifest.sceneIDs ?? []
+        let wasOpen = selectedSceneID == id
+        changeStructure { try $0.deleteScene(id) }
+        guard wasOpen, openingNext, let index = order.firstIndex(of: id) else { return }
+        selectedSceneID = order.indices.contains(index + 1) ? order[index + 1] : (index > 0 ? order[index - 1] : nil)
+    }
+
+    /// Whether the last version has the scene (otherwise deleting it loses it for good).
+    func isSaved(scene id: String) -> Bool { book?.isSaved(scene: id) ?? false }
+
+    func startRenamingScene(_ id: String) {
+        renaming = Renaming(kind: .scene, id: id, title: scene(id)?.title ?? "")
+    }
+
+    func startRenamingChapter(_ id: String) {
+        renaming = Renaming(kind: .chapter, id: id, title: book?.manifest.chapter(withID: id)?.title ?? "")
+    }
+
+    func finishRenaming() {
+        guard let renaming else { return }
+        self.renaming = nil
+        let title = renaming.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch renaming.kind {
+        case .chapter:
+            guard !title.isEmpty else { return }  // as on the Mac
+            changeStructure { try $0.updateManifest { $0.updateChapter(renaming.id) { $0.title = title } } }
+        case .scene:
+            // Empty: no title; the contents list shows the scene's first words, as on the Mac.
+            changeStructure(reading: [renaming.id]) { book in
+                var scene = try book.readScene(renaming.id)
+                scene.title = title
+                try book.writeScene(scene)
+            }
+            if renaming.id == selectedSceneID { revision += 1 }  // the title above the editor
+        }
+    }
+
+    /// Changes the structure and shows the new contents list. What's typed needn't be written
+    /// first: the editor writes only a scene's text, and not into a scene that was deleted.
+    /// `reading`: scenes whose title or words changed.
+    private func changeStructure(reading changed: Set<String> = [], _ change: (MobileBook) throws -> Void) {
+        guard let book else { return }
+        guard !busy else {
+            // Git is at work on the book's files (a question answered just as a sync began).
+            status = "Das ging gerade nicht: Zadur sichert oder gleicht noch ab. Bitte gleich noch einmal."
+            isProblem = true
+            return
+        }
+        do {
+            try change(book)
+        } catch {
+            status = error.localizedDescription
+            isProblem = true
+            record("Struktur: \(error.localizedDescription)")
+        }
+        var known = Dictionary(chapters.flatMap(\.scenes).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for id in changed { known[id] = nil }
+        if let open = selectedSceneID { known[open] = nil }  // its words may have changed while typing
+        (chapters, totalWords) = Self.rows(book, known: known)
+        if let id = selectedSceneID, !book.manifest.sceneIDs.contains(id) { selectedSceneID = nil }
+    }
+
+    /// Who wrote here last, as a suggestion for the writer's name; nil if nobody has put theirs.
+    var suggestedAuthor: Author? {
+        versions.lazy.filter { $0.email != Author.placeholderEmail }.compactMap { Author(name: $0.author, email: $0.email) }.first
+    }
+
+    func scene(_ id: String) -> SceneFile? { try? book?.readScene(id) }
+
+    // MARK: Details (the Mac's Inspector ▸ Details)
+
+    /// Shows a scene's details: title, status, summary and facts, and its chapter's and part's.
+    func showDetails(scene id: String) async {
+        guard let chapter = book?.manifest.chapter(containing: id) else { return }
+        await persistEditor()  // the summary's placeholder: the scene's first words as typed
+        editor.hideKeyboard()
+        details = DetailsTarget(sceneID: id, chapterID: chapter.id)
+    }
+
+    /// Shows a chapter's title and facts, and its part's.
+    func showDetails(chapter id: String) {
+        editor.hideKeyboard()
+        details = DetailsTarget(sceneID: nil, chapterID: id)
+    }
+
+    /// The details as the book has them now; nil if the scene or chapter is gone.
+    func readDetails(_ target: DetailsTarget) -> Details? {
+        book?.details(scene: target.sceneID, chapter: target.chapterID)
+    }
+
+    /// Writes what the writer changed since `original` (see `MobileBook.applyDetails`).
+    /// False while git works on the book: the sheet tries again when it's done.
+    func saveDetails(_ draft: Details, since original: Details) -> Bool {
+        guard draft != original else { return true }
+        guard book != nil, !busy else { return false }
+        changeStructure(reading: draft.sceneID.map { [$0] } ?? []) { try $0.applyDetails(draft, since: original) }
+        if draft.sceneTitle != original.sceneTitle, draft.sceneID == selectedSceneID { revision += 1 }  // the title above the editor
+        return true
+    }
+
+    /// The wiki entry a fact's value names ("[[Hafen]]" or simply "Hafen"), as on the Mac.
+    func wikiEntry(for fact: Fact) -> WikiEntry? {
+        let name = (fact.linkedTitle ?? fact.value).trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return nil }
+        return wiki.first { $0.names.contains(name) }
+    }
+
+    /// The details sheet has gone: open the wiki entry asked for there.
+    func detailsClosed() {
+        guard let id = wikiAfterDetails else { return }
+        wikiAfterDetails = nil
+        showWiki(entry: id)
+    }
+
+    // MARK: The editor
+
+    var editor: WebEditor {
+        if let madeEditor { return madeEditor }
+        let editor = WebEditor()
+        editor.onChange = { [weak self] in self?.editorChanged() }
+        editor.onWords = { [weak self] in self?.editorCounted($0) }
+        editor.onOpenWiki = { [weak self] in self?.openWiki($0) }
+        editor.onAddToWiki = { [weak self] name, kind in self?.addToWiki(name, kind: kind) }
+        editor.helpWithSpelling = { [weak self] range, word, isHint in self?.spellingHelp(range: range, word: word, isHint: isHint) }
+        editor.onAllowWord = { [weak self] in self?.allowWord($0) }
+        editor.onIgnoreWord = { [weak self] in self?.ignoreWord($0) }
+        madeEditor = editor
+        return editor
+    }
+
+    /// Puts a scene into the editor. The same scene, unchanged on disk, stays as it is (with
+    /// the cursor where it was): after a version is saved, say, or the scene is renamed.
+    func openInEditor(_ id: String) async {
+        guard let book else { return }
+        await persistEditor()  // the scene that was open, or what was just typed in this one
+        let quotes = (book.manifest.quotes ?? .standard(forLanguage: book.manifest.language)).rawValue
+        await editor.apply(quotes: quotes, language: book.manifest.language)
+        do {
+            let scene = try book.readScene(id)
+            if editorSceneID != id || editorBody != scene.body {
+                editorSceneID = id
+                editorBody = scene.body
+                editorDirty = false
+                try await editor.load(scene.body)
+                scheduleSpellCheck(after: .zero)
+            }
+            if let passage = pendingPassage, passage.sceneID == id {
+                pendingPassage = nil
+                Task { await editor.show(from: passage.range.location, to: passage.range.location + passage.range.length) }
+            }
+        } catch {
+            status = error.localizedDescription
+            isProblem = true
+        }
+    }
+
+    private func editorChanged() {
+        editorDirty = true
+        scheduleSpellCheck()
+        pendingWrite?.cancel()
+        pendingWrite = Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            await persistEditor()
+        }
+    }
+
+    /// The open scene's words, as the editor counts them while typing.
+    private func editorCounted(_ words: Int) {
+        guard let id = editorSceneID else { return }
+        var changed = false
+        chapters = chapters.map { chapter in
+            guard let index = chapter.scenes.firstIndex(where: { $0.id == id }), chapter.scenes[index].words != words else { return chapter }
+            var scenes = chapter.scenes
+            scenes[index] = SceneRow(id: id, title: scenes[index].title, words: words, status: scenes[index].status)
+            changed = true
+            return ChapterRow(id: chapter.id, title: chapter.title, partTitle: chapter.partTitle, scenes: scenes)
+        }
+        if changed { totalWords = chapters.flatMap(\.scenes).reduce(0) { $0 + $1.words } }
+    }
+
+    /// Writes what's typed to disk, now; one write after the other.
+    func persistEditor() async {
+        pendingWrite?.cancel()
+        let previous = writing
+        let task = Task {
+            await previous?.value
+            await writeEditorText()
+        }
+        writing = task
+        await task.value
+    }
+
+    private func writeEditorText() async {
+        guard editorDirty, let id = editorSceneID, let book else { return }
+        editorDirty = false
+        let text: String
+        do {
+            text = try await editor.text()
+        } catch {
+            editorDirty = true
+            status = error.localizedDescription
+            isProblem = true
+            return
+        }
+        editorBody = text
+        // Not into a scene deleted in the meantime: that would bring it back, outside the book.
+        guard book.manifest.sceneIDs.contains(id) else { return }
+        do {
+            // Only the text: the title (front matter) may have changed since the scene was loaded.
+            var scene = try book.readScene(id)
+            guard scene.body != text else { return }
+            scene.body = text
+            try book.writeScene(scene)
+        } catch {
+            status = "Die Szene konnte nicht gesichert werden: \(error.localizedDescription)"
+            isProblem = true
+        }
+    }
+
+    // MARK: Snapshots and a scene's history
+
+    private func startSnapshots() {
+        snapshotTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.snapshotInterval)
+                guard !Task.isCancelled else { return }
+                await self?.takeSnapshot()
+            }
+        }
+    }
+
+    /// Writes what's typed to disk and keeps it as a snapshot: when the app is left, the book
+    /// closed, every ten minutes, and before an older text is brought back. Quietly; not while
+    /// git is busy with the book (a sync saves a version anyway).
+    func takeSnapshot() async {
+        await persistEditor()
+        guard let book, !busy else { return }
+        let url = book.url, author = author ?? book.fallbackAuthor
+        do {
+            let start = Date()
+            if let commit = try await background({ try MobileBook.snapshot(of: url, author: author) }) {
+                record(String(format: "Schnappschuss %@: %.3f s", String(commit.prefix(7)), Date().timeIntervalSince(start)))
+            }
+        } catch {
+            record("Schnappschuss fehlgeschlagen: \(error.localizedDescription)")
+        }
+    }
+
+    struct SceneHistory {
+        let sceneID: String
+        let title: String
+        /// The scene's text now, to compare with.
+        let current: String
+        let versions: [MobileBook.SceneVersion]
+    }
+
+    /// Reads the open scene's versions and snapshots for the Verlauf (the scene the contents
+    /// list has selected: the editor may still be loading it).
+    func loadSceneHistory() async {
+        await persistEditor()
+        guard let book, let id = selectedSceneID, book.manifest.sceneIDs.contains(id) else { sceneHistory = nil; return }
+        let url = book.url
+        do {
+            let scene = try book.readScene(id)
+            let versions = try await background { try MobileBook.history(ofScene: id, in: url) }
+            sceneHistory = SceneHistory(sceneID: id, title: scene.displayTitle, current: scene.body, versions: versions)
+        } catch {
+            sceneHistory = nil
+            record("Verlauf der Szene: \(error.localizedDescription)")
+        }
+    }
+
+    /// Puts an older text of the open scene into the editor, as one edit. What was there before
+    /// is kept as a snapshot first, so it stays in the Verlauf. True if it worked.
+    func restore(_ version: MobileBook.SceneVersion) async -> Bool {
+        guard let history = sceneHistory, !busy, !changingFiles else { return false }
+        if editorSceneID != history.sceneID { await openInEditor(history.sceneID) }
+        guard editorSceneID == history.sceneID else { return false }
+        await takeSnapshot()
+        do {
+            try await editor.replaceText(version.text)
+            editorDirty = true
+            await persistEditor()
+            let when = version.commit.date.formatted(date: .abbreviated, time: .shortened)
+            status = (version.isSnapshot ? "Schnappschuss vom \(when)" : "Fassung vom \(when)") + " wiederhergestellt. Der Text davor bleibt im Verlauf."
+            isProblem = false
+            fadeStatus()
+            return true
+        } catch {
+            status = error.localizedDescription
+            isProblem = true
+            return false
+        }
+    }
+
+    // MARK: Spelling (the Mac's Spelling.swift, with iOS's dictionaries)
+
+    /// The book's language, its words and the wiki's names, after the book or its wiki was read.
+    private func refreshSpellingVocabulary() {
+        guard let book else { return }
+        let checker = spelling ?? SpellChecker(language: book.manifest.language)
+        let language = checker.language
+        checker.setLanguage(book.manifest.language)
+        if !checker.hasDictionary, spelling == nil || checker.language != language {
+            record("Rechtschreibung: iOS hat kein Wörterbuch für „\(book.manifest.language)“")
+        }
+        spelling = checker
+        checker.setAllowed((book.manifest.words ?? []) + wiki.flatMap(\.names) + Array(ignoredWords))
+        scheduleSpellCheck(after: .milliseconds(300))
+    }
+
+    /// Checks the open scene a moment after typing stops (and right away after loading one).
+    private func scheduleSpellCheck(after delay: Duration = .milliseconds(700)) {
+        spellCheckTask?.cancel()
+        spellCheckTask = Task { [weak self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled else { return }
+            await self?.checkSpellingNow()
+        }
+    }
+
+    private func checkSpellingNow() async {
+        guard let spelling, let book, editor.isReady else { return }
+        guard checkSpelling, editorSceneID != nil, let text = try? await editor.text() else {
+            currentHints = []
+            await editor.setMisspellings([])
+            return
+        }
+        if spelling.hasDictionary, !spelling.isReady {
+            // Just after the device started: look again in a moment (for a minute at most).
+            spellingRetries += 1
+            if spellingRetries <= 30 { scheduleSpellCheck(after: .seconds(2)) }
+            return
+        }
+        spellingRetries = 0
+        let names = SpellingRules.nameParts(wiki.flatMap(\.names) + (book.manifest.words ?? []))
+        currentHints = spelling.apostropheHints(in: text, names: names, allowed: Set((book.manifest.words ?? []) + ignoredWords))
+        await editor.setMisspellings(spelling.misspellings(in: text), hints: currentHints.map { ($0.range, $0.word) })
+    }
+
+    /// What the bar above the keyboard offers for a marked word: suggestions, or a hint's form and reason.
+    private func spellingHelp(range: NSRange, word: String, isHint: Bool) -> WebEditor.SpellingHelp? {
+        guard checkSpelling, let spelling else { return nil }
+        if isHint {
+            guard let hint = currentHints.first(where: { $0.range == range && $0.word == word }) else { return nil }
+            return WebEditor.SpellingHelp(range: range, word: word, suggestions: [hint.suggestion], reason: hint.reason)
+        }
+        guard !word.contains(where: \.isWhitespace), spelling.isMisspelled(word) else { return nil }
+        return WebEditor.SpellingHelp(range: range, word: word, suggestions: Array(spelling.guesses(for: word).prefix(8)), reason: nil)
+    }
+
+    /// Into the book's word list (`words:` in manuscript.yaml): right in this book, on every
+    /// device, as on the Mac.
+    func allowWord(_ word: String) {
+        changeStructure { try $0.updateManifest { $0.allowWord(word) } }
+        refreshSpellingVocabulary()
+    }
+
+    /// Until the book is closed.
+    func ignoreWord(_ word: String) {
+        ignoredWords.insert(word)
+        refreshSpellingVocabulary()
+    }
+
+    // MARK: The wiki
+
+    private var wikiFolder: WikiFolder? { book.map { WikiFolder(book: $0.url) } }
+
+    func loadWiki() {
+        wiki = wikiFolder?.entries() ?? []
+        pushWikiTerms()
+        refreshSpellingVocabulary()
+    }
+
+    /// The names the editor underlines; sent once typing in the wiki pauses.
+    private func pushWikiTerms() {
+        let terms: [[String: Any]] = wiki.flatMap { entry in
+            entry.names.map { name in
+                [
+                    "name": name, "id": entry.id, "title": entry.title, "kind": entry.kind.rawValue,
+                    "facts": entry.facts.map { [$0.key, $0.value] }, "summary": entry.summary, "notMeant": entry.notMeant,
+                ] as [String: Any]
+            }
+        }
+        wikiTermsTask?.cancel()
+        wikiTermsTask = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            await editor.setWikiTerms(terms)
+        }
+    }
+
+    /// Opens the wiki, with an entry open if given.
+    func showWiki(entry id: String? = nil) {
+        Task { await persistEditor() }  // "Kommt vor in" reads the scenes from disk
+        editor.hideKeyboard()  // else it stays up over the wiki
+        wikiPath = id.map { [$0] } ?? []
+        showsWiki = true
+    }
+
+    private func openWiki(_ id: String) {
+        guard wiki.contains(where: { $0.id == id }) else { return }
+        showWiki(entry: id)
+    }
+
+    /// A name selected in the text gets an entry, or its entry opens if the wiki knows it.
+    private func addToWiki(_ name: String, kind: WikiKind) {
+        if let entry = createWiki(title: name, kind: kind) { showWiki(entry: entry.id) }
+    }
+
+    /// A new entry under that name, or the entry that already has it (title or another name,
+    /// ignoring case), as on the Mac.
+    func createWiki(title: String, kind: WikiKind) -> WikiEntry? {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        if let known = wiki.first(where: { $0.names.contains { $0.caseInsensitiveCompare(name) == .orderedSame } }) { return known }
+        guard let wikiFolder, !changingFiles else { return nil }
+        do {
+            let entry = try wikiFolder.create(title: name.isEmpty ? kind.newLabel : name, kind: kind)
+            loadWiki()
+            return entry
+        } catch {
+            status = error.localizedDescription
+            isProblem = true
+            return nil
+        }
+    }
+
+    /// Writes an entry (after typing pauses); false while git is changing the book's files.
+    @discardableResult
+    func saveWiki(_ entry: WikiEntry) -> Bool {
+        guard let wikiFolder, !changingFiles else { return false }
+        guard wiki.first(where: { $0.id == entry.id }) != entry else { return true }
+        do {
+            try wikiFolder.save(entry)
+            loadWiki()
+            return true
+        } catch {
+            status = error.localizedDescription
+            isProblem = true
+            return false
+        }
+    }
+
+    func deleteWiki(_ entry: WikiEntry) {
+        guard let wikiFolder, !changingFiles else { return }
+        do {
+            try wikiFolder.delete(entry)
+        } catch {
+            status = error.localizedDescription
+            isProblem = true
+        }
+        wikiPath.removeAll { $0 == entry.id }
+        loadWiki()
+    }
+
+    /// False for an entry that no version holds yet: deleting it loses it.
+    func isSaved(wiki entry: WikiEntry) -> Bool {
+        book?.repository.contents(of: entry.path) != nil
+    }
+
+    struct Mention: Identifiable {
+        let sceneID: String
+        let title: String
+        let count: Int
+        var id: String { sceneID }
+    }
+
+    /// The scenes an entry's names occur in, in reading order ("Kommt vor in").
+    func mentions(of entry: WikiEntry) -> [Mention] {
+        guard let book, let wikiFolder else { return [] }
+        let titles = Dictionary(chapters.flatMap(\.scenes).map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
+        return wikiFolder.appearances(of: entry, in: book.manifest.sceneIDs) { try? book.readScene($0).body }
+            .map { Mention(sceneID: $0.sceneID, title: titles[$0.sceneID] ?? $0.sceneID, count: $0.count) }
+    }
+
+    /// Closes the wiki and opens the scene at the name's first mention.
+    func open(_ mention: Mention, of entry: WikiEntry) {
+        guard let book, let wikiFolder, let body = try? book.readScene(mention.sceneID).body else { return }
+        showsWiki = false
+        show(wikiFolder.firstMention(of: entry, in: body), in: mention.sceneID)
+    }
+
+    /// Opens a scene and shows a passage in it.
+    private func show(_ range: NSRange?, in sceneID: String) {
+        pendingPassage = range.map { (sceneID, $0) }
+        if selectedSceneID == sceneID {
+            Task { await openInEditor(sceneID) }
+        } else {
+            selectedSceneID = sceneID
+        }
+    }
+
+    // MARK: Comments and TODOs
+
+    /// Whose new comments these are when the book is someone else's: the writer's name, unless
+    /// it is one of the book's authors (or the book names none). `{>>@Name: …<<}` is the form
+    /// for comments from someone else, so the author can tell them apart.
+    var commentAuthor: String? { markedOwnBook ? nil : readerName }
+
+    /// The writer's name when it isn't among the book's authors (nil in one's own book).
+    var readerName: String? {
+        book.flatMap { CriticMarkup.commentAuthor(writer: authorName, bookAuthors: $0.manifest.authors) }
+    }
+
+    /// This device marks the book as the writer's own (a pen name): comments carry no name.
+    private(set) var markedOwnBook = false
+
+    func setOwnBook(_ own: Bool) {
+        guard let book else { return }
+        do {
+            try CriticMarkup.OwnBookMark.set(own, in: book.url)
+        } catch {
+            status = error.localizedDescription
+        }
+        markedOwnBook = CriticMarkup.OwnBookMark.isSet(in: book.url)
+        pushCommentAuthor()
+    }
+
+    var bookAuthors: String { CriticMarkup.authorsLine(book?.manifest.authors ?? []) }
+
+    private func pushCommentAuthor() {
+        let name = commentAuthor
+        Task { await editor.setCommentAuthor(name) }
+    }
+
+    func showComments() {
+        editor.hideKeyboard()
+        showsComments = true
+        Task { await loadNotes() }
+    }
+
+    /// Reads every scene's comments and TODOs (the open one as the editor has it).
+    func loadNotes() async {
+        await persistEditor()
+        guard let book else { notes = []; return }
+        let titles = Dictionary(chapters.flatMap(\.scenes).map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
+        notes = book.manifest.sceneIDs.flatMap { id -> [NoteItem] in
+            guard let body = try? book.readScene(id).body else { return [] }
+            return CriticMarkup.notes(in: body, sceneID: id, sceneTitle: titles[id] ?? id)
+        }
+    }
+
+    /// Closes the list and shows the comment in its scene.
+    func open(_ note: NoteItem) {
+        showsComments = false
+        show(NSRange(location: note.from, length: note.to - note.from), in: note.sceneID)
+    }
+
+    /// "Erledigt": the comment or TODO goes from the text; a commented passage stays as text.
+    /// In the open scene as an edit that can be undone. The history keeps it either way.
+    func resolve(_ note: NoteItem) async {
+        guard let book, !changingFiles else { return }
+        await persistEditor()
+        do {
+            var scene = try book.readScene(note.sceneID)
+            guard let body = CriticMarkup.removing(note, from: scene.body) else { return await loadNotes() }  // changed meanwhile
+            if note.sceneID == editorSceneID {
+                try await editor.replaceRange(from: note.from, to: note.to, with: note.highlighted ?? "")
+                editorDirty = true
+                await persistEditor()
+            } else {
+                scene.body = body
+                try book.writeScene(scene)
+            }
+            status = note.kind == .todo ? "TODO erledigt. Im Verlauf bleibt es." : "Kommentar entfernt. Im Verlauf bleibt er."
+            isProblem = false
+        } catch {
+            status = error.localizedDescription
+            isProblem = true
+        }
+        await loadNotes()
+    }
+
+    func saveVersion() async {
+        guard let book else { return }
+        await persistEditor()
+        await perform("Version sichern", keepsText: true) {
+            let author = author
+            let result = try await timed("Version sichern") { try book.saveVersion(author: author) }
+            status = result.map { "Gesichert: \($0.subject)" } ?? "Nichts Neues zu sichern."
+            try await show(book)
+        }
+    }
+
+    /// Save, fetch, bring in, send: what the Mac calls "Abgleichen". With `login`, from the login
+    /// sheet, which is kept once the server takes it.
+    func sync(login: ServerLogin? = nil) async {
+        guard let book else { return }
+        await persistEditor()
+        // A book only on this device has nothing to sync with yet: it can get a server.
+        guard hasServer, let address = book.server else { serverTask = .connect; return }
+        await perform("Abgleichen") {
+            let credentials = credentials(for: address, login: login), author = author, hostKeysURL = Self.hostKeysURL
+            let result: MobileBook.SyncResult
+            do {
+                result = try await background { try book.sync(author: author, credentials: credentials, hostKeys: HostKeyStore(url: hostKeysURL)) }
+            } catch let error as LoginError {
+                askForLogin(at: address, error.problem, given: login)
+                throw error
+            }
+            keep(login, for: address)
+            loginRequest = nil
+            for (label, seconds) in result.timings { record(String(format: "%@: %.3f s", label, seconds)) }
+            switch result.integration {
+            case .upToDate: status = result.pushed ? "Gesendet." : "Alles auf dem neuesten Stand."
+            case .fastForwarded(let count): status = count == 1 ? "1 neue Version vom Server übernommen." : "\(count) neue Versionen vom Server übernommen."
+            case .merged: status = Self.mergedStatus
+            case .undecided(let merge):
+                openMerge = OpenMerge(merge: merge, decisions: MergeNotes(book: book.url).decisions(for: merge) ?? MergeDecisions())
+                status = ""
+            }
+            try await show(book)
+        }
+    }
+
+    /// Opens the login sheet, with the name this device knows for that server.
+    private func askForLogin(at address: String, _ problem: LoginError.Problem, given: ServerLogin?) {
+        loginName = given?.name ?? ServerLogins.login(for: address)?.name ?? URLComponents(string: address)?.user ?? ""
+        loginPassword = ""
+        loginFilledFor = nil
+        loginRequest = LoginRequest(address: address, problem: problem)
+    }
+
+    // MARK: Merging
+
+    private static let mergedStatus = "Mit dem Server zusammengeführt."
+
+    func choose(_ choice: MergeDecisions.Choice, for conflict: MergeConflict, passage index: Int) {
+        openMerge?.decisions.passages[conflict.path, default: [:]][index] = choice
+        noteDecisions()
+    }
+
+    func choose(_ resolution: ConflictResolution, forWhole conflict: MergeConflict) {
+        openMerge?.decisions.wholeFile[conflict.path] = resolution
+        noteDecisions()
+    }
+
+    private func noteDecisions() {
+        guard let book, let openMerge else { return }
+        MergeNotes(book: book.url).save(openMerge.decisions, for: openMerge.merge)
+    }
+
+    /// Not now: the book is as it was, and the next "Abgleichen" asks again.
+    func postponeMerge() {
+        openMerge = nil
+        isProblem = true
+        status = "Noch nicht zusammengeführt. „Abgleichen“ macht weiter."
+    }
+
+    /// Makes the decided merge a version and sends it.
+    func finishMerge() async {
+        guard let book, let open = openMerge, open.openCount == 0 else { return }
+        await perform("Zusammenführen") {
+            let author = author, credentials = credentials(for: book.server ?? ""), hostKeysURL = Self.hostKeysURL
+            do {
+                _ = try await timed("Zusammenführen") { try book.finish(open.merge, open.decisions, author: author) }
+            } catch MergeError.outdated {
+                openMerge = nil
+                throw MergeError.outdated
+            }
+            openMerge = nil
+            try await show(book)
+            do {
+                _ = try await timed("Senden") { try book.push(credentials: credentials, hostKeys: HostKeyStore(url: hostKeysURL)) }
+            } catch {
+                throw NotSent(reason: error)
+            }
+            status = Self.mergedStatus
+        }
+    }
+
+    func resetKey() {
+        DeviceKey.reset()
+        publicKey = (try? DeviceKey.load().publicOpenSSH) ?? ""
+        try? Data((publicKey + "\n").utf8).write(to: Self.documents.appendingPathComponent("zadur-mobile.pub"))
+    }
+
+    // MARK: Automatic run (measurements)
+
+    /// Launched with `-spikeSteps clone,open,edit,commit,push` (or `pull`, `sync`) and optionally
+    /// `-spikeAddress <url> -spikeUser <name>`: runs the steps and appends the timings to
+    /// Documents/spike-results.json. See docs/mobile-spike.md. Only in the simulator (see
+    /// ZadurMobileApp): `clone` replaces the book of that name.
+    func runSpikeIfAsked() async {
+        let defaults = UserDefaults.standard
+        guard let steps = defaults.string(forKey: "spikeSteps")?.split(separator: ",").map(String.init) else { return }
+        if let address = defaults.string(forKey: "spikeAddress") { self.address = address }
+        if let user = defaults.string(forKey: "spikeUser") { sshUser = user }
+        var results: [String: Any] = ["address": address, "libgit2": LibGit2.version, "started": ISO8601DateFormatter().string(from: Date())]
+        var timings: [String: Double] = [:]
+        func measure<T>(_ step: String, _ work: @escaping () throws -> T) async throws -> T {
+            // Timed on the git queue itself, without the wait for the (busy) main thread.
+            let (value, seconds) = try await background { () throws -> (T, TimeInterval) in
+                let start = Date()
+                let value = try work()
+                return (value, Date().timeIntervalSince(start))
+            }
+            timings[step] = seconds
+            record(String(format: "spike %@: %.3f s", step, timings[step]!))
+            return value
+        }
+        do {
+            let credentials = credentials(for: address)
+            let hostKeys = HostKeyStore(url: Self.hostKeysURL)
+            let destination = Self.booksFolder.appendingPathComponent(Self.bookName(for: address))
+            let address = address
+            var book: MobileBook? = try? MobileBook(url: destination)
+            for step in steps {
+                switch step {
+                case "clone":
+                    book = nil
+                    try? FileManager.default.removeItem(at: destination)
+                    let context = RemoteContext(credentials: credentials, hostKeys: hostKeys)
+                    book = try await measure("clone") {
+                        try MobileBook(url: destination, repository: GitRepository.clone(from: address, to: destination, context: context))
+                    }
+                    results["receivedBytes"] = context.receivedBytes
+                    results["receivedObjects"] = context.receivedObjects
+                    if let fingerprint = context.hostKeyFingerprint { results["hostKey"] = fingerprint }
+                case "open":
+                    book = try await measure("openRepository") { try MobileBook(url: destination) }
+                    let opened = book!
+                    let (rows, total, _) = try await measure("tableOfContents") { try Self.tableOfContents(opened) }
+                    results["scenes"] = opened.manifest.sceneIDs.count
+                    results["chapters"] = rows.count
+                    results["words"] = total
+                case "edit":
+                    let opened = try book.orThrow()
+                    let id = opened.manifest.sceneIDs[min(defaults.integer(forKey: "spikeScene"), opened.manifest.sceneIDs.count - 1)]
+                    var scene = try opened.readScene(id)
+                    scene.body += "Auf dem iPad geschrieben am \(Date().formatted(date: .numeric, time: .standard)).\n\n"
+                    try opened.writeScene(scene)
+                    results["editedScene"] = id
+                case "commit":
+                    let opened = try book.orThrow()
+                    let saved = try await measure("commit") { try opened.saveVersion() }
+                    results["commit"] = saved?.commit
+                    results["subject"] = saved?.subject
+                    results["message"] = try opened.repository.log(limit: 1).first?.message
+                case "push":
+                    let opened = try book.orThrow()
+                    let branch = opened.repository.currentBranch ?? "main"
+                    let context = RemoteContext(credentials: credentials, hostKeys: hostKeys)
+                    try await measure("push") { try opened.repository.push(["refs/heads/\(branch):refs/heads/\(branch)"], context: context) }
+                case "pull":
+                    let opened = try book.orThrow()
+                    let context = RemoteContext(credentials: credentials, hostKeys: hostKeys)
+                    try await measure("fetch") { try opened.repository.fetch(context: context) }
+                    let integration = try await measure("integrate") {
+                        try opened.integrate()
+                    }
+                    results["integration"] = "\(integration)"
+                    results["head"] = try opened.repository.log(limit: 1).first?.message
+                    let id = opened.manifest.sceneIDs[0]
+                    results["firstSceneEnding"] = String((try opened.readScene(id)).body.suffix(160))
+                case "sync":
+                    let opened = try book.orThrow()
+                    let result = try await background { try opened.sync(credentials: credentials, hostKeys: hostKeys) }
+                    for (label, seconds) in result.timings { timings["sync." + label] = seconds }
+                    results["integration"] = "\(result.integration)"
+                    results["pushed"] = result.pushed
+                default:
+                    record("spike: unbekannter Schritt \(step)")
+                }
+            }
+            if let book { try await show(book) }
+        } catch {
+            results["error"] = error.localizedDescription
+            record("spike fehlgeschlagen: \(error.localizedDescription)")
+        }
+        results["steps"] = steps
+        results["timings"] = timings
+        let url = Self.documents.appendingPathComponent("spike-results.json")
+        var all = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url))) as? [[String: Any]] ?? []
+        all.append(results)
+        if let data = try? JSONSerialization.data(withJSONObject: all, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url)
+        }
+        record("spike fertig")
+        // For timed runs from the Mac (`xcrun simctl launch --console-pty …`): quit when done.
+        if defaults.bool(forKey: "spikeExit") { exit(0) }
+    }
+}
+
+/// A little time to finish after the writer leaves the app.
+@MainActor
+final class BackgroundTime {
+    private var task = UIBackgroundTaskIdentifier.invalid
+
+    init(_ label: String) {
+        task = UIApplication.shared.beginBackgroundTask(withName: label) { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
+    }
+}
+
+private struct NotABook: Error, LocalizedError {
+    var errorDescription: String? { "Unter dieser Adresse liegt kein Buch von Zadur (keine \(Manifest.fileName))." }
+}
+
+/// A merge that worked, but didn't reach the server.
+private struct NotSent: Error, LocalizedError {
+    let reason: Error
+    var errorDescription: String? { "Zusammengeführt, aber noch nicht gesendet. „Abgleichen“ versucht es noch einmal. (\(reason.localizedDescription))" }
+}
+
+private struct NoBook: Error, LocalizedError {
+    var errorDescription: String? { "Kein Buch geöffnet" }
+}
+
+private extension Optional where Wrapped == MobileBook {
+    func orThrow() throws -> MobileBook {
+        guard let self else { throw NoBook() }
+        return self
+    }
+}

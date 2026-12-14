@@ -20,7 +20,7 @@ Status: Phases 1–4 are built (core, experiments, sync, export, notes & feedbac
 
 ## 2. Platform and distribution
 
-- **macOS only** for now. The iPad and other devices get a **web app later**. The editor component is chosen so it can be reused there (see §7).
+- **Mac first.** iPad and iPhone get a **native app, Zadur mobile** (decided 2026-12-07): libgit2 on the device, a full working copy, synced with any git server, no server-side API. A book can also start on the device and get a server later. It began as a spike, see `docs/mobile-spike.md`; it shares ZadurCore's portable parts (manifest, scene files, merge rules). The editor component is chosen so it can be reused there (see §7).
 - **Direct download + Homebrew tap.** No Mac App Store, no sandbox, so Zadur can call the system `git`, `ssh-keygen`, `gpg`, Pandoc and Typst.
 - **Releases** (`scripts/release.sh`, details in `docs/RELEASING.md`): Release configuration, Apple silicon + Intel, hardened runtime, as `Zadur-<version>.dmg` (drag to Programme) and `.zip`. With the Developer ID and a notary profile the same script signs, notarizes and staples both and asks Gatekeeper; without them it signs ad hoc for testing. The version lives in `project.yml` (`MARKETING_VERSION`); the build number is the commit count. Next: Homebrew cask (template in RELEASING.md).
 - **Updates via Sparkle** (2.x, Swift package): the app checks the newest GitHub release's `appcast.xml` once a day (Einstellungen ▸ Updates, Zadur ▸ Nach Updates suchen) and installs only when the user agrees. Updates are EdDSA-signed: public key `SUPublicEDKey` in `project.yml`, private key in the release Mac's keychain; `release.sh` writes the appcast. Self-tests never start the updater. Release builds signed ad hoc need `AdHocRelease.entitlements` (no library validation: without a team ID the hardened runtime would refuse Sparkle.framework); Developer ID builds don't.
@@ -85,7 +85,7 @@ Der Leuchtturm.crea/
 - **Thumbnail extension.** Finder shows the book's cover as its icon, or a drawn title page (title and author) when there is no cover.
 - **Cover** (Inspector ▸ Details ▸ Buch ▸ Titelbild: choose, drop an image, change, remove): stored as `assets/cover.jpg` or `assets/cover.png` and named in the manifest (`Book.setCover`). JPEG and PNG stay as they are; other formats (HEIC from a phone, TIFF, WebP) become JPEG, upright, and anything over 4000 pixels on the long side is scaled down. It is the PDF book's first page, the ePUB's cover and the Finder icon; the package's date is touched so Finder redraws the icon.
 - **Preview extension.** The space bar shows the title, author, contents with word counts and the opening of the book.
-- **Icons.** The app icon (z, period, oxblood insertion cursor) comes from `Zadur-Icon-Kit/` in the repository: the project uses `ZadurIcons.xcassets` from there directly. The document icon and the title page take up its motif and are drawn in code (`Zadur/Shared/ZadurArtwork.swift`; `scripts/make-icons.sh` renders `ZadurBook.icns`).
+- **Icons.** The app icon (z, period, oxblood insertion cursor) comes from `Zadur-Icon-Kit/` in the repository: the project uses `ZadurIcons.xcassets` from there directly. The Mac has the z with the period (`AppIcon`); Zadur mobile has the kit's plain z (`ZadurPlain`), a small sign that the two apps aren't quite the same (decided 2026-12-14; no choice in the app). The document icon and the title page take up its motif and are drawn in code (`Zadur/Shared/ZadurArtwork.swift`; `scripts/make-icons.sh` renders `ZadurBook.icns`).
 
 ### 4.1 `manuscript.yaml`
 
@@ -168,7 +168,7 @@ The package is specified as an open format of its own, **Crea** (spec, schemas, 
 
 - **Navigator**: a tree in the style of Typora's sidebar. No file names or icons. Drag and drop to reorder, a quiet word count, and a status dot (draft / revised / done). Every chapter is a heading with its scenes below, also a chapter with a single scene (it used to be one row then, so a new chapter looked like a scene). **＋** below the tree: Neue Szene, Neues Kapitel.
 - **Quick facts**: fields defined per book (`factFields` in `manuscript.yaml`, default *Datum, Uhrzeit, Ort, Perspektive*), edited in Inspector ▸ Details per scene, plus extra fields a single scene needs. They are stored in the scene's front matter (empty values aren't written) and shown in the navigator's tooltip. A value can point to a wiki entry (`[[Hafen]]`, or simply a known name); the inspector then offers to open it. Chapter and part facts come later.
-- **Facts for chapters and parts** (Inspector ▸ Details, under the chapter and its part; `facts:` in `manuscript.yaml`, merged like titles): a scene inherits what it doesn't set itself (scene over chapter over part). An empty scene field shows the inherited value as its placeholder.
+- **Facts for chapters and parts** (Inspector ▸ Details, under the chapter and its part; `facts:` in `manuscript.yaml`, merged like titles): a scene inherits what it doesn't set itself (scene over chapter over part). An empty scene field shows the inherited value as its placeholder. Zadur mobile edits scene, chapter and part details in a sheet with the same rules (`WikiModel.swift`: `factRows`, `setFact`, `effectiveFacts`).
 - **Zeitleiste** (Buch ▸ Zeitleiste, ⌥⌘L): every scene's story time from its "Datum" and "Uhrzeit" (own or inherited), read as written: "14.7.1998", "1998-07-14", "14. Juli 1998", "Juli 1998", "Sommer 1978", "3/1953", "1978"; times "23:30", "7 Uhr" (`StoryTime`). A chart plots story time (as a decimal year, later is higher) against reading order, so a flashback is a drop; scenes earlier than the latest one read before them are marked as flashbacks. Below, the scenes in story order (or reading order), undated ones listed apart; a click opens the scene.
 
 ## 6. Saving and history
@@ -181,7 +181,7 @@ The package is specified as an open format of its own, **Crea** (spec, schemas, 
 | **Save (⌘S)** | Commit straight away with a generated message (`Edited "Ankunft", "Die Flut" · +412 words`). A small "Add a note" field appears and fades out on its own. Nothing blocks. |
 | Note added later | `git notes add` on that commit. Never rewrites history. |
 | **Sichern unter … (⇧⌘S)** | The whole book in another place (`Book.copy(to:keepServer:)`): every version, experiment, milestone, note, snapshot and feedback, unsaved text and this Mac's state for it (last scene, backups, timestamps to fetch). The window continues in the copy; the original stays as it was at that moment. For a book with a server, the panel asks "Mit dem Server verbunden bleiben" (on by default): on, the copy is the same book in a second place and syncs like a second Mac; off, it forgets the server and its key (the key stays, the original uses it). The copy is made under a hidden name next to the destination and only renamed when complete and `fsck` finds it whole; on the same disk APFS shares the data. Never over another book or into the book itself; it waits for git to finish writing. The book's title stays (the folder name is only the file's name). The new place gets its own synced-folder check. |
-| App goes to background / idle 10 min / quit without saving | **Safety-net snapshot**: commit built with a temporary index (`GIT_INDEX_FILE` + `git write-tree` + `git commit-tree`) on `refs/crea/snapshots/<device-id>` (Stet 1.0: `refs/stet/snapshots/…`, moved when a book opens). The real index and visible history are untouched. |
+| App goes to background / idle 10 min / quit without saving | **Safety-net snapshot**: commit built with a temporary index (`GIT_INDEX_FILE` + `git write-tree` + `git commit-tree`) on `refs/crea/snapshots/<device-id>` (Stet 1.0: `refs/stet/snapshots/…`, moved when a book opens). The real index and visible history are untouched. Zadur mobile makes them the same way with libgit2 (a tree from an index of its own) when the app is left, the book closed, every 10 min and before restoring an older text. |
 
 **Commit trailers** keep later statistics cheap. Nothing has to replay the diffs.
 
@@ -213,7 +213,7 @@ Sources: the trailers of every version (`Crea-Words`, `Crea-Words-Delta`, `Crea-
 Why:
 - CodeMirror edits the source text and only changes how it is *drawn* (decorations), so the file stays byte-for-byte what was typed. WYSIWYG engines (ProseMirror, Milkdown, Tiptap) parse and re-serialize Markdown, which "normalizes" it and pollutes diffs.
 - Input methods, undo, long documents and accessibility are already solved (Obsidian, Zettlr and MarkEdit are built on it).
-- The future web app reuses the same editor.
+- Zadur mobile uses the same editor in a WKWebView (narrow screens hide the comments' margin; the markers stay).
 
 Features:
 - **Live preview**: Markdown symbols (`*`, `**`, `#`, `***`, `>`) are hidden unless the cursor touches them; quotes are indented with a quiet rule on the left.
@@ -232,6 +232,7 @@ Features:
   - Right as written: the wiki's names (also their parts, with genitive s, and with -ens for names on s, ß, x, z) and the book's word list (`words:` in `manuscript.yaml`, merged like a list so two Macs' additions add up). Both are the "ignored words" of the book's own spell document, so the system dictionary stays clean.
   - Right-click on a marked word: up to five suggestions (bold), „für dieses Buch erlauben“, „ignorieren“ (until the book is closed); the wiki items follow.
   - **Apostrophe hint** (German books only): a wiki name or book word with an English-style possessive gets a quieter blue dotted line and a suggestion: „Gabriela's“ → „Gabrielas“ (no apostrophe in the German genitive), „Andreas's“ → „Andreas’“ (names on s, ß, x, z take the apostrophe only). „Andrea's“ is left alone when there is also an Andreas: making the name clear is the accepted exception. „so lassen“ (or allowing the word for the book) keeps a form on purpose, e.g. a shop's name. The hints also appear in the spelling window.
+  - **Zadur mobile** marks the same words with iOS's dictionaries (`UITextChecker`) and the same rules (`SpellingRules` in ZadurCore: names, the book's words, comments, the apostrophe hint). On a marked word, suggestions, „Für dieses Buch erlauben“ and „Ignorieren“ appear above the keyboard. The whole-book window below is Mac-only so far.
   - **Rechtschreibung prüfen …** (⇧⌘;) opens a window with every unknown word of the book, most frequent first: suggestions with „Überall ersetzen“ (the open scene changes in the editor, undoable; other scenes on disk, the old text stays in the history), allow for this book, ignore, add to the macOS dictionary, and every occurrence with context (a click opens the scene and selects the word).
 - **Find and replace** (Bearbeiten ▸ Suchen …, ⌘F; ⇧⌘F with the replace row): a native bar above the text searches the **whole book** in reading order (placed scenes, then unplaced ones), plain text only (no patterns): case doesn't matter, accents do, composed and decomposed umlauts are the same letter (`TextSearch`). The open scene is searched in the editor's text, the others on disk; the scene's matches are highlighted (the current one stronger) and follow the text while typing. Return or ⌘G goes to the next match and opens the next scene that has one (round the end), ⇧⌘G back; Esc (in the bar or in the text) closes it. A short selection becomes the search. With **Ersetzen** ticked only exact matches count (case too): „Ersetzen“ changes the current match in the editor (undoable) and moves on after the new text; „Alle ersetzen …“ asks first, saves a snapshot, changes the open scene in the editor (one undoable edit) and the other scenes on disk. Not during an adoption.
 - **Apple's writing tools** (Korrekturlesen, Umschreiben … with Apple Intelligence) come from macOS, not from Zadur. They are limited to their own panel (`writingToolsBehavior = .limited` for the editor's web view, `.writingToolsBehavior(.limited)` for the book and wiki windows): rewriting in place could drop text the editor hides (Markdown symbols, comments); taking a result over from the panel is an ordinary, undoable edit.
@@ -253,7 +254,7 @@ The prototype validated this choice (see `docs/editor-spike.md`): automated chec
 - **Adopt experiment** → `git merge --no-ff --no-commit experiments/<slug>` into the main version:
   - **Structure.** `manuscript.yaml` is merged by Zadur whenever both sides changed it (`Manifest.merge`). Each side's additions, removals, moves and renames are kept. A new scene follows its predecessor from the experiment. Removing beats moving. If both sides changed the same field, the main version wins. Without a common ancestor (two imported branches), only what both share counts as "before", so nothing is lost.
   - **Scenes.** A scene's front matter and prose are merged separately. Otherwise a title change on one side and an edit of the opening paragraph on the other would collide, because the title block sits directly above it. For scenes from before an import, the common ancestor is found by the scene's title (`Szenen/<Titel>.md`).
-  - **Conflicts.** What is left is shown per passage: *Hauptfassung* | *Experiment*, with **Diese Fassung / Beide behalten / Selbst formulieren**. A scene deleted on one side and edited on the other offers **Behalten / Löschen**. A kept scene goes back where the experiment has it. Files that can't be merged as text offer a choice of side. Conflict markers are never shown.
+  - **Conflicts.** What is left is shown per passage: *Hauptfassung* | *Experiment*, with **Diese Fassung / Beide behalten / Selbst formulieren**. A scene deleted on one side and edited on the other offers **Behalten / Löschen**. A kept scene goes back where the side that still has it has it. Files that can't be merged as text offer a choice of side. Conflict markers are never shown.
   - **Finishing** writes one version with both histories as parents (`Crea-Adopted-From: <branch> <sha>`), after removing structure entries whose files are gone. **Cancelling** (`git merge --abort`) leaves everything as before.
   - While an adoption is open, nothing writes to the working tree (autosave, snapshots and versions are blocked). After a crash or quit, a banner offers to continue or cancel.
 - **Adopt some scenes** → copies the chosen scene files from the experiment into the main version; new scenes are placed as in the experiment. One normal version with `Crea-Adopted-From:`.
@@ -283,6 +284,8 @@ She {==never looked back==}{>>too cliché?<<} at the harbour.
 Comments are excluded from word counts and removed on export (or turned into Word comments for `.docx` review copies). The `{~~old~>new~~}` substitution syntax is avoided because `~~` collides with GFM strikethrough; Zadur uses CommonMark without that extension.
 
 **Notes overview** (Inspector ▸ Notizen): every comment and TODO in the book, grouped by scene in reading order, filterable (Alle / TODOs / Kommentare). A click jumps to the passage in the editor. **Erledigt** removes a TODO or comment from the text as one undoable edit; a highlighted passage stays as plain text, and the history keeps the note. Positions are UTF-16 offsets, as CodeMirror counts them.
+
+**Zadur mobile** lists comments and TODOs the same way (its *Kommentare* sheet, same code: `CriticMarkup.swift`), and a TODO is the comment button held. **Whose comment:** in a book whose `authors` don't include the writer, new comments begin with `@Name:`, so a reader's comments come back marked; TODOs stay without a name. The writer is git's `user.name` on the Mac (else the account's full name) and *Wer schreibt* on the phone; a first name is enough ("Paul" counts as "Paul Weber"), and a book without authors counts as one's own. Both apps use the same rule (`CriticMarkup.commentAuthor`), and the notes list says when it applies. For a book under a pen name, the same place offers *Ja, es ist mein Buch*: a mark in the book's `.local/` (so per device, never synced; `.local/zadur-own-book`) after which comments carry no name, until *Markierung aufheben*.
 
 **Feedback inbox** (Inspector ▸ Feedback, folder `feedback/`, versioned and synced). Each entry is a Markdown file with front matter:
 - `from`, `received` (day), `refersTo` (an export mark or milestone; the newest export is preselected), `status` (open/done)
@@ -326,6 +329,7 @@ Free-form notes …
 - **Right-click in the text**: on the selection, or on the word under the mouse, the native menu (spelling, Look Up …) gets wiki items on top: „Name“ im Wiki öffnen if an entry exists (or the name is underlined), otherwise „Name“ ins Wiki aufnehmen with a submenu for the kind (Figur, Ort, Begriff, Notiz).
 - Plain Markdown files in `wiki/` (e.g. imported notes) appear as notes, titled after the file name.
 - Versions that change the wiki say "Wiki".
+- **Zadur mobile** has the same wiki, with the same code (`WikiModel.swift`): a sheet with the entries by kind, the entry's fields, *Kommt vor in*, and the names underlined in the text. The bar above the keyboard stands in for the right-click: it shows the name the cursor is on, which opens its entry, or *Ins Wiki* for a selected word (the editor's `cursor` message). The Mac's card with an entry's facts opens only for a trackpad or mouse (on an iPad); a tap doesn't open it, since it would stay over the text. No ZIP import or export there yet.
 - **Taking the wiki along** (wiki window toolbar or Buch menu), e.g. into a sequel: **Wiki exportieren …** writes a ZIP with a folder `Wiki/`, one Markdown file per entry; **Wiki aus anderem Buch übernehmen …** reads another `.crea` book, such a ZIP, or a folder of Markdown files. Entries this book already has (by any of their names, ignoring case) stay as they are; the others come with aliases, facts and notes. File names are compared ignoring case, as the Mac's file system does.
 - Later: optional export as a readable glossary appendix.
 
@@ -456,21 +460,20 @@ Tests run against a local authority (`LocalTestTSA`: `openssl ts -reply` with a 
 creative_writing_app/
 ├── docs/          design + decisions
 ├── editor/        TypeScript, CodeMirror 6 → dist/ (index.html, editor.js, editor.css)
-│                  shared by the Mac app and the future web app
+│                  used by the Mac app and Zadur mobile
 ├── ZadurCore/      Swift package, UI-free and unit-tested: package format, manifest, Git, history,
 │                  word diff, import, sync-location and health checks
-└── Zadur/          macOS app: SwiftUI shell + WKWebView hosting editor/dist (Xcode project via XcodeGen)
+├── Zadur/          macOS app: SwiftUI shell + WKWebView hosting editor/dist (Xcode project via XcodeGen)
+└── ZadurMobile/    iPad/iPhone app: SwiftUI + libgit2, compiles ZadurCore's portable files (docs/mobile-spike.md)
 ```
 
 The Xcode project is generated from `project.yml` by XcodeGen, so it stays reviewable as text. The app is `io.github.booneynoobington.stet` (after the GitHub account; the extensions are `….thumbnail` and `….preview`) and declares the book types `io.github.crea-format.book` (`.crea`) and `io.github.booneynoobington.stet.book` (`.stet`, §2a), conforming to `com.apple.package`. The identifier is the former name's, on purpose (§2a). Until November 2026 it was `local.stet.Stet`; on its first start the app copies the old settings once (`SettingsMigration`). The version lives in `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` in `project.yml`.
 
 ## 17. Roadmap
 
-1. **Core**: package format, navigator, editor, Save = commit, autosave, snapshots, history list with per-scene diff and restore.
-2. **Experiments**: start, switch, adopt (merge UI), adopt scenes, shelve, milestones.
-3. **Comments/TODOs, feedback inbox, export** (combined Markdown, .docx, .odt, ePUB, PDF), backups, server sync.
-4. **Wiki**, quick facts on hover, **signing + timestamps**.
-5. Later: local LLM (commit summaries), English user interface, suggested edits (`{++ ++}`, `{-- --}`), glossary export from the wiki, web app for iPad. (Statistics, `.docx` comment import, timeline and graphical history are built.)
+Built (Nov 2026): (1) the core: package format, navigator, editor, Save = commit, autosave, snapshots, history with per-scene diff and restore; (2) experiments: start, switch, adopt, adopt scenes, shelve, milestones; (3) comments and TODOs, the feedback inbox, export, backups, server sync; (4) the wiki, quick facts, signing and timestamps. Also built: statistics, `.docx` comment import, the timeline and the graphical history. Zadur mobile followed in December 2026.
+
+What comes next, for the Mac and Zadur mobile, is in [`ROADMAP.md`](../ROADMAP.md).
 
 ## 18. Open questions
 

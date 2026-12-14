@@ -21,72 +21,27 @@ final class SpellingChecker {
 
     /// The installed dictionary for a book's language ("de" → "de", "de-AT" → "de_AT" or "de").
     static func dictionary(for language: String) -> String {
-        let available = NSSpellChecker.shared.availableLanguages
-        let wanted = language.replacingOccurrences(of: "-", with: "_")
-        if available.contains(wanted) { return wanted }
-        let base = wanted.split(separator: "_").first.map(String.init) ?? wanted
-        return available.first { $0 == base } ?? available.first { $0.hasPrefix(base + "_") } ?? base
+        SpellingRules.dictionary(for: language, available: NSSpellChecker.shared.availableLanguages)
     }
 
     /// Words that count as right. Names also in their parts and with genitive s ("Maras").
     func setAllowed(_ words: [String]) {
-        var allowed = Set<String>()
-        for entry in words {
-            allowed.insert(entry)
-            for part in entry.components(separatedBy: CharacterSet.letters.union(.decimalDigits).inverted) where !part.isEmpty {
-                allowed.insert(part)
-                allowed.insert(part + "s")
-                if let last = part.last, "sßxzSXZ".contains(last) { allowed.insert(part + "ens") }
-            }
-        }
-        checker.setIgnoredWords(Array(allowed), inSpellDocumentWithTag: tag)
+        checker.setIgnoredWords(Array(SpellingRules.allowedForms(of: words)), inSpellDocumentWithTag: tag)
     }
-
-    private static let comment = try! NSRegularExpression(pattern: #"\{>>.*?<<\}"#, options: [.dotMatchesLineSeparators])
 
     /// Misspelled words with their UTF-16 ranges; comments (`{>>…<<}`, often from others) are left out.
     func misspellings(in text: String) -> [(range: NSRange, word: String)] {
-        let ns = text as NSString
-        let comments = Self.comment.matches(in: text, range: NSRange(location: 0, length: ns.length)).map(\.range)
-        var result: [(NSRange, String)] = []
-        var start = 0
-        while start < ns.length {
-            let range = checker.checkSpelling(of: text, startingAt: start, language: language, wrap: false,
-                                              inSpellDocumentWithTag: tag, wordCount: nil)
-            guard range.location != NSNotFound, range.length > 0, range.location >= start else { break }
-            if !comments.contains(where: { NSIntersectionRange($0, range).length > 0 }) {
-                result.append((range, ns.substring(with: range)))
-            }
-            start = range.location + range.length
+        SpellingRules.misspellings(in: text) { start in
+            checker.checkSpelling(of: text, startingAt: start, language: language, wrap: false,
+                                  inSpellDocumentWithTag: tag, wordCount: nil)
         }
-        return result
     }
 
     func isMisspelled(_ word: String) -> Bool { !misspellings(in: word).isEmpty }
 
-    private static let possessive = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}])(\p{L}[\p{L}\p{N}]*)(['’])s(?![\p{L}\p{N}])"#)
-
-    /// German books only: a known name with an English-style possessive ("Gabriela's" → "Gabrielas",
-    /// "Andreas's" → "Andreas’"). "Andrea's" stays if there is also an Andreas: that apostrophe is
-    /// the accepted way to make clear which name is meant.
+    /// German books only: a known name with an English-style possessive (see `SpellingRules`).
     func apostropheHints(in text: String, names: Set<String>, allowed: Set<String>) -> [SpellingHint] {
-        guard language.hasPrefix("de") else { return [] }
-        let ns = text as NSString
-        let comments = Self.comment.matches(in: text, range: NSRange(location: 0, length: ns.length)).map(\.range)
-        return Self.possessive.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
-            let word = ns.substring(with: match.range)
-            let base = ns.substring(with: match.range(at: 1))
-            let apostrophe = ns.substring(with: match.range(at: 2))
-            guard names.contains(base), !names.contains(base + "s"), !allowed.contains(word),
-                  !comments.contains(where: { NSIntersectionRange($0, match.range).length > 0 })
-            else { return nil }
-            if let last = base.last, "sßxzSXZ".contains(last) {
-                return SpellingHint(range: match.range, word: word, suggestion: base + apostrophe,
-                                    reason: "Bei Namen auf s, ß, x oder z steht im Genitiv nur der Apostroph.")
-            }
-            return SpellingHint(range: match.range, word: word, suggestion: base + "s",
-                                reason: "Im Deutschen steht beim Genitiv kein Apostroph.")
-        }
+        SpellingRules.apostropheHints(in: text, language: language, names: names, allowed: allowed)
     }
 
     func guesses(for word: String) -> [String] {
@@ -102,14 +57,6 @@ final class SpellingChecker {
     func close() {
         checker.closeSpellDocument(withTag: tag)
     }
-}
-
-/// Not a spelling mistake, a usage one: the English-style possessive apostrophe in German.
-struct SpellingHint: Equatable {
-    let range: NSRange
-    let word: String
-    let suggestion: String
-    let reason: String
 }
 
 /// A word the dictionary doesn't know (or a hint), everywhere it occurs in the book.
@@ -135,8 +82,7 @@ extension BookSession {
 
     /// Single words of wiki names and the book's words: the bases the apostrophe hint looks at.
     var spellingNames: Set<String> {
-        Set((wiki.flatMap(\.names) + (manifest.words ?? [])).flatMap { $0.components(separatedBy: CharacterSet.letters.union(.decimalDigits).inverted) }
-            .filter { !$0.isEmpty })
+        SpellingRules.nameParts(wiki.flatMap(\.names) + (manifest.words ?? []))
     }
 
     /// Words the writer kept on purpose (book's list, "ignorieren").

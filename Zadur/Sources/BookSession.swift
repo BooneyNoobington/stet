@@ -56,6 +56,12 @@ final class BookSession: ObservableObject {
 
     // Notes and feedback (see BookSession+Feedback.swift)
     @Published var notes: [NoteItem] = []
+    /// The writer's name when it isn't among the book's authors (nil in one's own book).
+    @Published var readerName: String?
+    /// This Mac marks the book as the writer's own (a pen name): comments carry no name anyway.
+    @Published var markedOwnBook = false
+    /// The name new comments carry because the book is someone else's; nil in one's own.
+    var commentAuthor: String? { markedOwnBook ? nil : readerName }
     @Published var feedback: [FeedbackEntry] = []
     @Published var backupWarning: String?
     @Published var wiki: [WikiEntry] = []
@@ -155,6 +161,7 @@ final class BookSession: ObservableObject {
         await editor.waitUntilReady()
         await editor.applySettings()
         await pushWikiTerms()
+        await pushCommentAuthor()
         let localState = LocalState.load(for: book)
         let first = localState.lastSceneID.flatMap { manifest.sceneIDs.contains($0) ? $0 : nil } ?? manifest.sceneIDs.first
         if let first { await select(first) }
@@ -189,12 +196,15 @@ final class BookSession: ObservableObject {
         spellCheckTask?.cancel()
         spelling?.close()
         await editor.setWikiTerms([])
+        await editor.setCommentAuthor(nil)
     }
 
     // MARK: - Scene info for the navigator
 
     func reloadSceneInfo() {
+        let authorsBefore = manifest.authors
         manifest = book.manifest
+        if manifest.authors != authorsBefore { Task { await pushCommentAuthor() } }
         if editor.settings.quotes != manifest.quoteStyle { editor.settings.quotes = manifest.quoteStyle }
         unplacedSceneIDs = book.unplacedSceneIDs()
         for id in manifest.sceneIDs + unplacedSceneIDs {
@@ -337,10 +347,9 @@ final class BookSession: ObservableObject {
     }
 
     func addChapter(after chapterID: String?) {
-        let number = manifest.chapters.count + 1
         var newScene: String?
         changeStructure {
-            let chapter = try book.addChapter(title: "Kapitel \(number)", after: chapterID)
+            let chapter = try book.addChapter(title: manifest.newChapterTitle, after: chapterID)
             newScene = chapter.sceneIDs.first
         }
         if let newScene { Task { await select(newScene) } }

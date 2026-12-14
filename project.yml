@@ -4,6 +4,7 @@ options:
   bundleIdPrefix: io.github.booneynoobington
   deploymentTarget:
     macOS: "14.0"
+    iOS: "17.0"
   createIntermediateGroups: true
 
 packages:
@@ -13,6 +14,11 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     majorVersion: 2.6.0
+  # Already ZadurCore's YAML library; named here for Zadur mobile, which compiles a few of
+  # ZadurCore's files itself (see ZadurMobile below).
+  Yams:
+    url: https://github.com/jpsim/Yams.git
+    from: 6.0.0
 
 settings:
   base:
@@ -190,3 +196,102 @@ targets:
       base:
         <<: *extensionSettings
         PRODUCT_BUNDLE_IDENTIFIER: io.github.booneynoobington.stet.preview
+
+  # Zadur mobile (working title): feasibility spike for iPad and iPhone, see docs/mobile-spike.md.
+  # Runs git on the device with libgit2 (scripts/build-libgit2-ios.sh builds the XCFramework).
+  # ZadurCore as a whole doesn't build for iOS (it runs the git program), so the app compiles
+  # ZadurCore's portable files itself.
+  ZadurMobile:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: ZadurMobile/Sources
+      - path: ZadurCore/Sources/ZadurCore/ZadurCore.swift
+        group: ZadurMobile/ZadurCore
+      - path: ZadurCore/Sources/ZadurCore/Manifest.swift
+        group: ZadurMobile/ZadurCore
+      - path: ZadurCore/Sources/ZadurCore/SceneFile.swift
+        group: ZadurMobile/ZadurCore
+      - path: ZadurCore/Sources/ZadurCore/Merging.swift
+        group: ZadurMobile/ZadurCore
+      - path: ZadurCore/Sources/ZadurCore/WordDiff.swift
+        group: ZadurMobile/ZadurCore
+      - path: ZadurCore/Sources/ZadurCore/WikiModel.swift
+        group: ZadurMobile/ZadurCore
+      - path: ZadurCore/Sources/ZadurCore/CriticMarkup.swift
+        group: ZadurMobile/ZadurCore
+      - path: ZadurCore/Sources/ZadurCore/SpellingRules.swift
+        group: ZadurMobile/ZadurCore
+      # From the icon kit: the plain z (ZadurPlain). The Mac has the z with the period (AppIcon),
+      # a small sign that the two apps aren't quite the same.
+      - path: Zadur-Icon-Kit/ZadurIcons.xcassets
+      # Apple's privacy manifest, and the licences the app shows under „Über Zadur“.
+      - path: ZadurMobile/Resources/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: LICENSE
+        buildPhase: resources
+      - path: THIRD-PARTY-NOTICES.md
+        buildPhase: resources
+    dependencies:
+      - package: Yams
+      - framework: ZadurMobile/Vendor/libgit2.xcframework
+        embed: false
+      - sdk: libiconv.tbd
+      - sdk: Security.framework
+    # Your Apple developer team, for real devices (see the file).
+    configFiles:
+      Debug: ZadurMobile/Signing.xcconfig
+      Release: ZadurMobile/Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.booneynoobington.zadur.mobile
+        PRODUCT_NAME: ZadurMobile
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Zadur
+        ASSETCATALOG_COMPILER_APPICON_NAME: ZadurPlain
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        # The books (working copies) show in the Files app, under "On My iPad › Zadur".
+        INFOPLIST_KEY_UIFileSharingEnabled: YES
+        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
+        # Shown when iOS asks whether the app may reach a server in the home network.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Damit Zadur deine Bücher mit deinem Server abgleichen kann, wenn er in deinem Netzwerk steht."
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # For measuring what libgit2 adds to the app (docs/mobile-spike.md).
+        LD_GENERATE_MAP_FILE: YES
+    # The Mac's writing pane (editor/), built and copied as for the Mac app.
+    preBuildScripts:
+      - name: Build editor
+        basedOnDependencyAnalysis: false
+        script: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          cd "$SRCROOT/editor"
+          [ -d node_modules ] || npm install --no-audit --no-fund
+          npm run --silent build
+    postBuildScripts:
+      - name: Copy editor into the app
+        basedOnDependencyAnalysis: false
+        script: |
+          mkdir -p "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/editor"
+          rsync -a --delete --exclude samples "$SRCROOT/editor/dist/" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/editor/"
+    scheme:
+      testTargets: [ZadurMobileTests]
+
+  # scripts/test-mobile-merge.sh
+  ZadurMobileTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: ZadurMobile/Tests
+    dependencies:
+      - target: ZadurMobile
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.booneynoobington.zadur.mobile.tests

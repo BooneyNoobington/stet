@@ -225,6 +225,61 @@ extension Manifest {
     }
 }
 
+// MARK: - New scenes and chapters (the Mac's and the phone's)
+
+extension Manifest {
+    /// An ID for a new scene: one the structure doesn't use, nor a scene file it doesn't mention.
+    public func newSceneID(avoiding unplaced: [String]) -> String {
+        ZadurID.make(avoiding: allIDs.union(unplaced))
+    }
+
+    public func newChapterID() -> String {
+        ZadurID.make(prefix: "c", avoiding: allIDs)
+    }
+
+    /// What a new chapter is called: "Kapitel 4" in a book with three.
+    public var newChapterTitle: String { "Kapitel \(chapters.count + 1)" }
+
+    /// Puts a new scene into `chapterID`, after `afterSceneID` (or at the end).
+    public mutating func insertScene(_ sceneID: String, inChapter chapterID: String, after afterSceneID: String?) {
+        let index = chapter(withID: chapterID)?.sceneIDs.firstIndex { $0 == afterSceneID }.map { $0 + 1 }
+        moveScene(sceneID, toChapter: chapterID, at: index ?? .max)
+    }
+}
+
+// MARK: - A new book
+
+extension Manifest {
+    /// A book's `.gitignore`: what stays on each device (`Book.localFolder`).
+    public static let gitignore = "# Per-device state (cursor, window, display settings)\n.local/\n.DS_Store\n"
+
+    /// What a new book starts with: one chapter with one empty scene, and the message of its
+    /// first version. Zadur mobile, which can't use `Book.create`, starts books with it too.
+    public static func newBook(title: String, author: String, language: String = "de") -> (manifest: Manifest, scene: SceneFile, message: String) {
+        let scene = SceneFile(id: ZadurID.make())
+        let chapter = Chapter(id: ZadurID.make(prefix: "c"), title: "Kapitel 1", sceneIDs: [scene.id])
+        let manifest = Manifest(
+            title: title,
+            authors: author.isEmpty ? [] : [author],
+            language: language,
+            year: Calendar.current.component(.year, from: Date()),
+            structure: [.chapter(chapter)]
+        )
+        return (manifest, scene, "Neues Buch „\(title)“ angelegt\n\nCrea-Words: 0\n")
+    }
+}
+
+// MARK: - Spelling word list
+
+extension Manifest {
+    /// Alphabetical, ignoring case and accents; no duplicates.
+    static func sortedWords(_ words: [String]) -> [String] {
+        var seen = Set<String>()
+        return words.filter { seen.insert($0).inserted }
+            .sorted { $0.compare($1, options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "de")) == .orderedAscending }
+    }
+}
+
 // MARK: - YAML
 
 extension Manifest {

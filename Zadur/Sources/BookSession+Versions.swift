@@ -27,10 +27,7 @@ extension BookSession {
 
     /// An open adoption: the places to decide and what the writer chose so far.
     struct Adoption: Equatable {
-        enum Choice: Equatable {
-            case main, experiment, both
-            case custom(String)
-        }
+        typealias Choice = MergeDecisions.Choice
 
         let branch: String
         let name: String
@@ -39,46 +36,11 @@ extension BookSession {
         var mainLabel = "Hauptfassung"
         var otherLabel = "Experiment"
         var fromServer = false
-        /// Per file: the choice for each conflicting passage (by segment index).
-        var passages: [String: [Int: Choice]] = [:]
-        /// Per file, for whole-file decisions (deleted on one side, or not mergeable as text).
-        var wholeFile: [String: ConflictResolution] = [:]
+        var decisions = MergeDecisions()
 
-        func isResolved(_ conflict: MergeConflict) -> Bool {
-            switch conflict.kind {
-            case .text(let segments):
-                let needed = segments.indices.filter { if case .conflict = segments[$0] { return true } else { return false } }
-                return needed.allSatisfy { passages[conflict.path]?[$0] != nil }
-            default:
-                return wholeFile[conflict.path] != nil
-            }
-        }
+        func isResolved(_ conflict: MergeConflict) -> Bool { decisions.isResolved(conflict) }
 
         var openCount: Int { conflicts.filter { !isResolved($0) }.count }
-
-        func resolution(for conflict: MergeConflict) -> ConflictResolution? {
-            switch conflict.kind {
-            case .text(let segments):
-                guard isResolved(conflict) else { return nil }
-                let text = segments.enumerated().map { index, segment -> String in
-                    switch segment {
-                    case .same(let text):
-                        return text
-                    case .conflict(let main, let experiment):
-                        switch passages[conflict.path]?[index] {
-                        case .main?: return main
-                        case .experiment?: return experiment
-                        case .both?: return main + (main.hasSuffix("\n") ? "\n" : "\n\n") + experiment
-                        case .custom(let text)?: return text.hasSuffix("\n") ? text : text + "\n"
-                        case nil: return main
-                        }
-                    }
-                }.joined()
-                return .text(text)
-            default:
-                return wholeFile[conflict.path]
-            }
-        }
     }
 
     var isOnExperiment: Bool { branch != mainBranch }
@@ -213,18 +175,18 @@ extension BookSession {
     }
 
     func choose(_ choice: Adoption.Choice, for conflict: MergeConflict, passage index: Int) {
-        adoption?.passages[conflict.path, default: [:]][index] = choice
+        adoption?.decisions.passages[conflict.path, default: [:]][index] = choice
     }
 
     func choose(_ resolution: ConflictResolution, forWhole conflict: MergeConflict) {
-        adoption?.wholeFile[conflict.path] = resolution
+        adoption?.decisions.wholeFile[conflict.path] = resolution
     }
 
     func finishAdoption() async {
         guard let adoption, adoption.openCount == 0 else { return }
         await perform {
             for conflict in adoption.conflicts {
-                if let resolution = adoption.resolution(for: conflict) {
+                if let resolution = adoption.decisions.resolution(for: conflict) {
                     try await book.resolve(conflict.path, with: resolution)
                 }
             }

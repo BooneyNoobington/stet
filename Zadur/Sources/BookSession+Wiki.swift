@@ -175,49 +175,28 @@ extension BookSession {
     // MARK: Scene facts
 
     /// Fields the book defines plus any extra ones this scene has, with their values.
-    func factRows(for scene: SceneFile) -> [Fact] {
-        let values = Dictionary(scene.factList.map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
-        var rows = manifest.sceneFactFields.map { Fact($0, values[$0] ?? "") }
-        for fact in scene.factList where !manifest.sceneFactFields.contains(fact.key) { rows.append(fact) }
-        return rows
-    }
+    func factRows(for scene: SceneFile) -> [Fact] { manifest.factRows(for: scene) }
 
     /// What a scene gets from its chapter or part for this field (shown when its own is empty).
     func inheritedFact(_ key: String, forScene sceneID: String) -> String? {
-        manifest.effectiveFacts(ofScene: sceneID, own: []).first { $0.key == key }?.displayValue
+        manifest.inheritedFact(key, forScene: sceneID)
     }
 
     func setChapterFact(_ chapterID: String, _ key: String, to value: String) {
         updateBook { manifest in
-            manifest.updateChapter(chapterID) { chapter in chapter.facts = Self.setting(key, to: value, in: chapter.facts) }
+            manifest.updateChapter(chapterID) { chapter in chapter.facts = Fact.setting(key, to: value, in: chapter.facts) }
         }
     }
 
     func setPartFact(_ partID: String, _ key: String, to value: String) {
         updateBook { manifest in
-            manifest.updatePart(partID) { part in part.facts = Self.setting(key, to: value, in: part.facts) }
+            manifest.updatePart(partID) { part in part.facts = Fact.setting(key, to: value, in: part.facts) }
         }
-    }
-
-    private static func setting(_ key: String, to value: String, in facts: [Fact]) -> [Fact] {
-        var result = facts
-        if let index = result.firstIndex(where: { $0.key == key }) { result[index].value = value } else { result.append(Fact(key, value)) }
-        return result.filter { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     func setFact(_ key: String, to value: String) {
-        updateCurrentScene { scene in
-            var facts = scene.factList
-            if let index = facts.firstIndex(where: { $0.key == key }) {
-                facts[index].value = value
-            } else {
-                facts.append(Fact(key, value))
-            }
-            // Keep the book's field order.
-            let order = manifest.sceneFactFields
-            facts.sort { (order.firstIndex(of: $0.key) ?? .max) < (order.firstIndex(of: $1.key) ?? .max) }
-            scene.factList = facts
-        }
+        let manifest = manifest
+        updateCurrentScene { manifest.setFact(key, to: value, in: &$0) }
     }
 }
 

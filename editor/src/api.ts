@@ -1,6 +1,6 @@
 import type { FormatKind, FormatState } from "./commands";
 import type { SearchMatch } from "./search";
-import type { Misspelling } from "./spelling";
+import type { MarkedWord, Misspelling } from "./spelling";
 import type { EditorSettings } from "./settings";
 import type { TextStats } from "./stats";
 import type { WikiTerm } from "./wiki";
@@ -18,7 +18,18 @@ export type HostMessage =
    *  mouse) and the wiki entry under the mouse, if any. */
   | { type: "contextMenu"; text: string; wikiId: string | null; from: number; to: number }
   /** Which formats the selection is in (sent when that changes), for the format buttons. */
-  | ({ type: "format" } & FormatState);
+  | ({ type: "format" } & FormatState)
+  /** Sent when it changes: the wiki entry whose name the cursor is on, the selection if it
+   *  could be a name (one line, at most 80 characters; else ""), and the word the spelling check
+   *  marked if the cursor or selection is on it. Zadur mobile offers all three above the
+   *  keyboard, where a Mac has the right-click menu. */
+  | {
+      type: "cursor";
+      wikiId: string | null;
+      wikiTitle: string | null;
+      selection: string;
+      spelling: MarkedWord | null;
+    };
 
 export interface StressTestResult {
   words: number;
@@ -57,6 +68,8 @@ export interface ZadurEditorAPI {
   insertComment(comment: string): void;
   /** Wraps a range as `{==…==}{>>comment<<}`. */
   commentRange(from: number, to: number, comment: string): void;
+  /** Zadur mobile, in someone else's book: new comments start with `@Name: `. Null: none. */
+  setCommentAuthor(name: string | null): void;
   /** Names with wiki entries, for underlining and the fact cards. */
   setWikiTerms(terms: WikiTerm[]): void;
   /** The selected text (main selection). */

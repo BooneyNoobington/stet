@@ -46,3 +46,28 @@ public enum TextStats {
         return words.joined(separator: " ") + "…"
     }
 }
+
+/// Safety copies of unsaved work (Crea spec §9.6): commits no branch points to, one ref per
+/// device. Shared by the Mac and Zadur mobile, so both write them alike.
+public enum Snapshots {
+    public static func ref(device: String) -> String { "refs/crea/snapshots/\(device)" }
+    /// Any first line will do; the trailer names the device.
+    public static func message(device: String) -> String { "Schnappschuss\n\nCrea-Snapshot: \(device)\n" }
+}
+
+/// File and branch names from a title, used for experiments, milestones and wiki entries.
+public enum Slug {
+    /// A branch-name-safe slug that keeps umlauts and case: "Kapitel 3 aus Maras Sicht" → "Kapitel-3-aus-Maras-Sicht".
+    public static func make(_ name: String) -> String {
+        let forbidden = CharacterSet(charactersIn: "~^:?*[]\\@{}/.\"'`!$&()<>|;,#%")
+            .union(.controlCharacters).union(.illegalCharacters)
+        let words = name.precomposedStringWithCanonicalMapping
+            .components(separatedBy: .whitespacesAndNewlines)
+            .map { String(String.UnicodeScalarView($0.unicodeScalars.filter { !forbidden.contains($0) })) }
+            .filter { !$0.isEmpty }
+        var slug = words.joined(separator: "-")
+        while slug.contains("--") { slug = slug.replacingOccurrences(of: "--", with: "-") }
+        slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return slug.isEmpty ? "experiment" : slug
+    }
+}

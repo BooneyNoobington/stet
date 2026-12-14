@@ -98,41 +98,6 @@ public struct StoryTime: Comparable, Hashable {
     }
 }
 
-// MARK: - Facts that scenes inherit
-
-extension Manifest {
-    public func part(containingChapter chapterID: String) -> Part? {
-        for node in structure {
-            if case .part(let part) = node, part.chapters.contains(where: { $0.id == chapterID }) { return part }
-        }
-        return nil
-    }
-
-    public mutating func updatePart(_ id: String, _ change: (inout Part) -> Void) {
-        structure = structure.map { node in
-            guard case .part(var part) = node, part.id == id else { return node }
-            change(&part)
-            return .part(part)
-        }
-    }
-
-    /// Part facts, overridden by chapter facts, overridden by the scene's own.
-    public func effectiveFacts(ofScene sceneID: String, own: [Fact]) -> [Fact] {
-        var facts: [Fact] = []
-        func apply(_ layer: [Fact]) {
-            for fact in layer where !fact.value.trimmingCharacters(in: .whitespaces).isEmpty {
-                if let index = facts.firstIndex(where: { $0.key == fact.key }) { facts[index] = fact } else { facts.append(fact) }
-            }
-        }
-        if let chapter = chapter(containing: sceneID) {
-            if let part = part(containingChapter: chapter.id) { apply(part.facts) }
-            apply(chapter.facts)
-        }
-        apply(own)
-        return facts
-    }
-}
-
 // MARK: - The timeline
 
 public struct TimelineEntry: Identifiable, Equatable {

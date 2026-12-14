@@ -269,6 +269,12 @@ enum SelfTest {
         _ = await run("unquoteMiddle", "> a\n>\n> b\n>\n> c", cursorAt: 9, .quote, expect: "> a\n\nb\n\n> c")
         _ = await run("commentOnSelection", "Ein Wort hier.", select: "Wort", .comment, expect: "Ein {==Wort==}{>><<} hier.")
         _ = await run("todoAtCursor", "Ein Wort.", cursorAt: 9, .todo, expect: "Ein Wort.{>>TODO: <<}")
+        // In someone else's book: the reader's name in front of a comment, not of a TODO.
+        await editor.setCommentAuthor("Gisela")
+        _ = await run("commentWithReadersName", "Ein Wort hier.", select: "Wort", .comment, expect: "Ein {==Wort==}{>>@Gisela: <<} hier.")
+        _ = await run("todoWithoutReadersName", "Ein Wort.", cursorAt: 9, .todo, expect: "Ein Wort.{>>TODO: <<}")
+        await editor.setCommentAuthor(nil)
+        _ = await run("commentWithoutName", "Ein Wort hier.", select: "Wort", .comment, expect: "Ein {==Wort==}{>><<} hier.")
 
         // The host hears about the state: italic at the cursor, then not.
         try? await editor.load("Ein *Wort* hier.")
@@ -821,6 +827,32 @@ enum SelfTest {
         // Notes and feedback: comment + TODO, finish the TODO, round trip through Word, place the
         // comment again, a feedback entry with an attachment, compare with the version it refers to.
         await session.select(first)
+        // Whose comments: as a reader (git's user.name not among the authors) a new comment
+        // carries the reader's name; as the author it doesn't. The book's own git config only.
+        if let author = session.manifest.authors.first {
+            let git = session.book.git
+            _ = try? await git.run(["config", "user.name", "Gisela Brandt"])
+            await session.pushCommentAuthor()
+            let readerName = session.commentAuthor
+            // Marked as one's own (a pen name): no name, until the mark is lifted.
+            await session.setOwnBook(true)
+            let markedOwn = session.commentAuthor
+            await session.setOwnBook(false)
+            check(markedOwn == nil && session.commentAuthor == "Gisela Brandt", "ownBookMarkDropsTheName")
+            let before = (try? await editor.text()) ?? ""
+            await editor.select(from: 0, to: 0)
+            await editor.format(.comment)
+            let withName = (try? await editor.text()) ?? ""
+            try? await editor.replaceRange(from: 0, to: (withName as NSString).length, with: before)
+            _ = try? await git.run(["config", "user.name", author])
+            await session.pushCommentAuthor()
+            let authorsName = session.commentAuthor
+            _ = try? await git.run(["config", "--unset", "user.name"], allowedStatus: [0, 5])
+            await session.pushCommentAuthor()
+            check(readerName == "Gisela Brandt" && withName.hasPrefix("{>>@Gisela Brandt: <<}"), "commentCarriesReadersName")
+            check(authorsName == nil, "authorsCommentsWithoutName")
+            check(((try? await editor.text()) ?? "") == before, "readersNameCheckLeavesTextAsItWas")
+        }
         await session.loadNotes()
         let notesBefore = session.notes.count
         await editor.select(from: 0, to: 24)

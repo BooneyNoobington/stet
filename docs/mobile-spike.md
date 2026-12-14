@@ -1,0 +1,331 @@
+# Mobile spike: Zadur on iPad and iPhone with libgit2
+
+**Question:** can an iPad/iPhone app (working title "Zadur mobile") work on a Crea book the way the Mac does? That means a full git working copy on the device, synced with any git server, with no server-side API.
+
+**Status (2026-12-07):** yes, in the simulator. The spike clones a book, shows its table of contents, edits a scene, and saves a version in the Mac's format (subject and `Crea-` trailers). It sends that version to the server and brings in versions made on the Mac, by fast-forward or by a merge. This works over SSH, smart HTTP, `git://` and a file path. ZadurCore on the Mac reads the iPad's versions like its own. Not tested: a real device and HTTPS/TLS.
+
+**Update (2026-12-11):** prepared for a test on a real iPhone, see [On a real iPhone](#on-a-real-iphone). Loading a book never replaces one on the device any more, versions carry the writer's name and e-mail, and the app works in the iPhone's layout (tried on a simulated iPhone 17). The app now merges as the Mac does and asks the writer where both sides changed the same passage, see [Merging](#merging).
+
+**Update (2026-12-12):** a book no longer needs a server. *Neues Buch* starts one on the device, made like the Mac's (the recipe is shared, `Manifest.newBook`), with versions and history from the start. A server can be added later, see [Starting without a server](#starting-without-a-server). Scenes and chapters can now be added, renamed, moved and deleted on the device, see [Scenes and chapters](#scenes-and-chapters). The device writes in the Mac's editor, see [The editor](#the-editor). A server can also be reached over HTTPS with a name and a password or access token instead of an SSH key, see [Name and token (HTTPS)](#name-and-token-https).
+
+**Update (2026-12-13):** the device keeps snapshots of unsaved work as the Mac does, and the Verlauf shows the open scene's versions and snapshots, compares them with the text now and brings one back, see [Snapshots and a scene's history](#snapshots-and-a-scenes-history).
+
+**Update (2026-12-13, later):** the wiki is on the device: figures, places, terms and notes, read and edited with the Mac's own code, names underlined in the text, see [Wiki and notes](#wiki-and-notes).
+
+**Update (2026-12-13, evening):** comments and TODOs: the Mac's list of them on the device, and in someone else's book the reader's comments carry the reader's name, see [Comments and TODOs](#comments-and-todos).
+
+**Update (2026-12-13, night):** a scene's details (title, status, summary, facts) and a chapter's and part's facts, as in the Mac's Inspector ▸ Details, and the status as a dot in the contents, see [Scene and chapter details](#scene-and-chapter-details). The app icon comes from the icon kit: the plain z, while the Mac keeps the z with the period (since 2026-12-14; at first it was a choice in the library).
+
+**Update (2026-12-13, late night):** spelling: unknown words are marked as on the Mac, with iOS's dictionaries and the Mac's rules, and suggestions appear above the keyboard, see [Spelling](#spelling).
+
+**Update (2026-12-14):** prepared for TestFlight: Apple's privacy manifest, *Über Zadur* with the version and the licences, and `scripts/upload-testflight.sh`. What's left happens in App Store Connect, see [docs/testflight.md](testflight.md).
+
+This is a spike, not a product: no experiments, feedback inbox or signing yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
+
+## Run it
+
+Build libgit2 for iOS once (it needs `brew install cmake`; it downloads libgit2, libssh2 and mbedTLS, checked by SHA-256, and takes about 40 s):
+
+```bash
+scripts/build-libgit2-ios.sh
+```
+
+Then build the scheme **ZadurMobile** from `Zadur.xcodeproj` for the simulator "iPad Air 11-inch (M4)". `scripts/build.sh` still builds only the Mac app; the new target doesn't change it.
+
+Throwaway test servers on this Mac, all on 127.0.0.1 (the simulator reaches the Mac's `localhost`). The book tool uses ZadurCore, so the books are made by the Mac's own code:
+
+```bash
+swift build --package-path ZadurMobile/TestServer/BookMaker
+```
+
+```bash
+ZadurMobile/TestServer/BookMaker/.build/debug/BookMaker sample /tmp/zm/work/sample.crea
+```
+
+```bash
+git clone --bare /tmp/zm/work/sample.crea /tmp/zm/repos/sample.crea && git -C /tmp/zm/repos/sample.crea config http.receivepack true
+```
+
+```bash
+ZadurMobile/TestServer/start-servers.sh /tmp/zm/repos
+```
+
+The servers are `git://localhost:9418/<name>`, `http://localhost:8080/<name>` and `ssh://$USER@localhost:2222/<path to repos>/<name>`, and, once `ZadurMobile/TestServer/make-certificate.sh /tmp/zm/tls` has made a certificate, `https://localhost:8443/<name>` with a login like Gitea's (name `schreiber`, token `test-token-123`). The certificate's authority must be trusted in the simulator (`xcrun simctl keychain booted add-root-cert /tmp/zm/tls/authority.pem`); its private key is deleted right after, so it can't vouch for anything else. The SSH server is a user-level `sshd` with its own host keys. It accepts only the keys in `ssh/authorized_keys` next to the repositories folder (here `/tmp/zm/ssh`) and runs nothing but `git-shell`. The app shows its public key, and also writes it to `Documents/zadur-mobile.pub`. Then authorise the app's key:
+
+```bash
+cat "$(xcrun simctl get_app_container booted io.github.booneynoobington.zadur.mobile data)/Documents/zadur-mobile.pub" >> /tmp/zm/ssh/authorized_keys
+```
+
+Timed runs: a fresh clone, opening, an edit, a version and a push, per address. The results go to the app's `Documents/spike-results.json`:
+
+```bash
+ZadurMobile/TestServer/measure.sh booted 5 git://localhost:9418/large.crea
+```
+
+`BookMaker large <dir> 200000 40` makes the *large* book below and `BookMaker large <dir> 200000 300 20000` the *heavy* one (9 s and 54 s on the Mac); clone them bare, set `http.receivepack`, and `git gc`. `BookMaker log <dir>` shows versions as the Mac sees them. `BookMaker edit <dir> <text> [scene]` saves and pushes a change from the Mac side.
+
+## On a real iPhone
+
+Needed once:
+
+- Xcode signed in with your Apple account (Xcode › Settings › Accounts).
+- Your developer team's ID in `ZadurMobile/Signing.local.xcconfig` (not in git): `DEVELOPMENT_TEAM = ABCDE12345`.
+- On the iPhone, Developer Mode: Settings › Privacy & Security › Developer Mode.
+
+Then, with the iPhone on the cable or in the same Wi-Fi:
+
+```bash
+scripts/run-on-iphone.sh
+```
+
+It builds the app, installs it on the one iPhone paired with this Mac that has Developer Mode on, and starts it (`scripts/run-on-iphone.sh "iPad Air"` picks another device by name or model). The first time, signing registers the device and the app's identifier in your developer account.
+
+Use a throwaway copy of a book, not the manuscript: what `BookMaker sample <dir>` makes, or any Crea book, in a new private repository on the server. Then, in the app, tap *Buch vom Server laden …*:
+
+1. *SSH-Schlüssel dieses Geräts* › *Kopieren*, and add the key to the server (Gitea: Settings › SSH / GPG Keys). Universal Clipboard brings it to the Mac.
+2. Enter the repository's SSH address and tap *Laden*. If the server's SSH listens on another port than 22, write it as `ssh://git@server:2222/owner/book.git`; the short form `git@server:owner/book.git` always means port 22. If the server is in the home network, iOS asks first whether Zadur may reach devices there; allow it, and load again if the first try failed meanwhile.
+3. Say who writes (the suggestion comes from the book's last version).
+4. Change a scene, *Abgleichen*, and look at the version on the Mac. Then the other way round.
+5. *Verlauf* lists how long each step took, for real network numbers.
+
+Good to know:
+
+- **Both sides changed the same passage:** *Abgleichen* asks, passage by passage, what should stay (see [Merging](#merging)). *Später* puts it off; until it's decided, the phone's new versions stay on the phone.
+- **Deleting a book** (swipe left in the list) says first what isn't on the server yet, or, for a book without a server, that its whole history goes with it.
+- Text is written to disk when you leave the app; a running sync gets a little more time.
+
+## Starting without a server
+
+The library starts with *Neues Buch* and *Buch vom Server laden …*. A new book asks for a title (and who writes, if the app doesn't know yet) and opens its first scene. It is a whole Crea book with git history: *Version sichern* and *Verlauf* work as with any other. It lives in the app's container like every book; until it has a server, the only other copy is the device's backup. The library and the word count say "nur auf diesem iPhone" (or iPad).
+
+For such a book the sync button is *Mit Server verbinden*. It asks for the address of an **empty** repository (in Gitea: a new one without README), saves what isn't saved yet, and sends the whole history. From then on *Abgleichen* syncs it like a book loaded from the server. A server that already holds something else is refused, and so is one that can't be reached; either way the book stays as it was, without a server. The Mac reads such a book from the server like its own (checked with ZadurCore's `Git.log` on a clone).
+
+## Name and token (HTTPS)
+
+For the writers' club, an SSH key is a hurdle: copy it from the phone, find the right page in Gitea, paste it there. So an `https://` address works with a name and a password, or better an access token (Gitea: Settings › Applications, with write access to repositories; a password doesn't work once two-factor login is on).
+
+- **The server sheet** shows what the address needs: name and password/token for `https://` (and `http://`, with a warning that it goes unencrypted), the device's SSH key for `ssh://` or `git@server:…`. A login is kept in the app's keychain (an internet password per scheme, host and port, as git's credential helpers keep them) once the server has taken it, and filled in again for every book on that server.
+- **When the server says no:** without a login, or with one it refuses (a revoked or expired token), *Abgleichen* opens a login sheet with the name filled in; *Anmelden und abgleichen* tries again and keeps the new login if it works. A refused password isn't tried again: libgit2 asks a second time, and the app answers that the server refused it.
+- **Plain messages** instead of git's: "will eine Anmeldung", "hat die Anmeldung abgelehnt", "erlaubt das diesem Konto nicht" (403: no write access), "kein Repository unter dieser Adresse" (404), and for an untrusted certificate what to do with a self-signed one (install it as a profile and trust it under Settings › General › About › Certificate Trust Settings).
+- **Certificates** are checked by SecureTransport against the device's trust store, as Safari does. A server with a certificate from a public authority (Let's Encrypt behind a reverse proxy, as Gitea is usually run) needs nothing. Trusting a self-signed certificate on first use, as SSH host keys are, is not built.
+- **iOS's Passwords app** isn't offered the token: the field is marked as a one-time code, the usual way to keep iOS from asking to save a password that the app keeps itself.
+- Tried in the simulator against the HTTPS test server: untrusted certificate, no login, wrong token (refused after one try), right token (loaded, kept); sync with the kept login (fetch and push); a token changed on the server (login sheet, new token, sent); a new book connected to an empty repository over HTTPS with the kept login. Not tried against a real Gitea or on a device.
+
+## Snapshots and a scene's history
+
+A book that is only on the device has no copy anywhere else, and its writer may never tap *Version sichern*. So the device keeps **snapshots** of what isn't in a version yet, as the Mac does (Crea spec §9.6):
+
+- **When:** when the app is left (Home, app switcher, lock), when the book is closed, every ten minutes while it is open, and before an older text is brought back. Nothing new, no snapshot. Quietly: the Protokoll lists each one with its time (a few milliseconds).
+- **What:** a commit on `refs/crea/snapshots/<device>` with the trailer `Crea-Snapshot: <device>`, after the device's previous snapshot while that still builds on the last version, otherwise after the last version. The tree is built in an index of its own that is never written (`MobileBook.snapshot`: a second libgit2 handle on the repository, `read_tree` of HEAD, `add_all`, `update_all`, `write_tree`), so the book's index, files and branches stay as they are. The ref name and message come from ZadurCore (`Snapshots`), which the Mac now uses too. The device's ID is a random `ZadurID`, kept in the app's settings.
+- **Sent along** when a sync or *Mit Server verbinden* sends versions, as the Mac sends its own (`+refs/crea/snapshots/<device>`); a server that refuses them changes nothing.
+- **Verlauf:** with a scene open, it first lists that scene's versions and this device's snapshots since the last version, newest first, with the scene's words then (as the Mac's inspector, without following renames from before an import). Tapping one compares it with the text now (green: come since, struck through: gone since). *Diese Fassung wiederherstellen* takes a snapshot of the text now, then puts the older text into the editor as one edit and writes it to disk. Nothing is saved as a version.
+- Checked with the git program on a book from the simulator: the snapshot's parent is the last version, `git diff --cached` is empty, the working tree equals the snapshot, `git fsck` is clean, and the Mac's history query (`git log HEAD..refs/crea/snapshots/<device> -- scenes/`) finds it. Restoring a version and then the snapshot again put the right text on disk each time. The ten-minute timer and the iPad weren't tried.
+
+## Wiki and notes
+
+The book's wiki (DESIGN.md §10: `wiki/<slug>.md`, front matter and text) is on the device, read and written with the Mac's own code: `WikiModel.swift` (entries, kinds, facts, the name matcher, and the new `WikiFolder` that lists, writes, creates and deletes entries and finds where a name occurs) is compiled into the app unchanged. The Mac's `Book` now hands these to `WikiFolder` too; the ZIP import and export stay Mac-only in `Wiki.swift`. Notes are entries of the kind *Notiz*, as on the Mac.
+
+- **Wiki button** (book icon) in the toolbar; in a scene on an iPhone it is in the „…“ menu. The wiki opens as a sheet (a panel on the iPad): entries by kind, search, ＋ for a new one with the Mac's questions. A name the wiki already knows (ignoring case) opens that entry instead.
+- **An entry** has the Mac's fields: name, kind, other names, *Nicht gemeint*, facts, *Kommt vor in* (scenes with how often, in reading order) and the text. A note shows its text first. Saved 0.6 s after typing stops, when it's left, and when the app is left, in the Mac's format. Deleting asks first, and says when the entry isn't in any version yet and would be lost. Autocorrect is off for names and facts.
+- **In the text,** wiki names are underlined as on the Mac (the editor's `setWikiTerms`). Above the keyboard, the bar shows the name the cursor is on, which opens its entry, or *Ins Wiki* for a selected word, with the kinds to choose from. The editor reports this in a new message, `cursor` (`api.ts`), which the Mac ignores.
+- ***Kommt vor in*** closes the wiki, opens the scene and puts the cursor at the name's first mention, marked for three seconds. It isn't selected: a selection set while the keyboard is down left WebKit in a state where taps no longer reached the text.
+- **Versions** say *Wiki* when entries changed (`MobileBook.saveVersion`, as the Mac's). After a sync the wiki is read anew.
+- Tried on the simulated iPhone and iPad: list, entry, other names (underlined right after), *Kommt vor in*, the name above the keyboard, *Ins Wiki* from a selection, a new note, deleting, and a version with the subject *Wiki*. The Mac's card with an entry's facts opens only for a trackpad or mouse: a tap brought WebKit's emulated mouse events, so the card opened under the finger and stayed over the text (the editor now notes the last `pointerType`). Not yet: the card on a tap, `[[links]]` that open another entry, renaming an entry's name in the text, and the ZIP import and export.
+
+## Comments and TODOs
+
+Comments are CriticMarkup in the text (DESIGN.md §9), so they travel with the book through every sync. The device writes them with the Mac's editor and lists them with the Mac's code: `CriticMarkup.swift` (comments and TODOs in a scene, removing one, finding a passage again) is split from `Notes.swift` for this and compiled into the app unchanged.
+
+- **Writing:** the speech bubble above the keyboard inserts a comment, around the selection if there is one; held, it offers a TODO (the Mac's ⌥⌘T). On a narrow screen a comment is a numbered marker that unfolds when the cursor is next to it; with room (an iPad without the contents beside the text), the margin shows them as on the Mac, labelled with their author.
+- **Whose comment:** in someone else's book, new comments begin with the reader's name, `{>>@Gisela: …<<}`, the form the Mac already uses for comments from others, so the author can tell them apart. "Someone else's" means: the name under *Wer schreibt* is not one of the book's `authors` (`manuscript.yaml`); a first name is enough ("Paul" counts as "Paul Weber"), and a book without authors counts as one's own. The list says when this applies and why. Under a pen name, *Ja, es ist mein Buch* in the list marks the book as one's own on this device (`.local/zadur-own-book`, not synced), and comments carry no name. The editor gets the name through a new call, `setCommentAuthor`. The Mac does the same since 2026-12-13, with git's `user.name` as the writer; the rule is shared (`CriticMarkup.commentAuthor`). TODOs stay without a name.
+- **Kommentare** (speech bubble in the toolbar; on an iPhone in the „…“ menu): every comment and TODO in the book, by scene in reading order, filtered *Alle / Kommentare / TODOs*, with the author and the commented passage. A tap opens the scene and marks the comment; a swipe settles it: *Erledigt* for a TODO, *Entfernen* for a comment (also in the row's menu). The comment goes from the text, a commented passage stays as plain text, and the history keeps it. In the open scene this is an edit in the editor, which can be undone; in another scene the file is written.
+- Tried on the simulated iPhone and iPad: the list, the jump, a comment with the reader's name around a selected word, a TODO from the held button, settling TODOs in the open and in another scene (checked in the files), and the margin with a comment from someone else. Not on the device: the Mac's feedback inbox (`feedback/`, Word comments need Pandoc), and replying to a comment, which the Mac doesn't have either.
+
+## Scene and chapter details
+
+What the Mac edits in Inspector ▸ Details (DESIGN.md §4.2, §5), the device edits in a sheet: *Details …* in a scene's long-press menu, in the scene's title menu above the text and as ⓘ in the toolbar; *Kapitel-Details …* in a chapter's menu.
+
+- **A scene:** title (empty: the contents show its first words), status (*Entwurf / Überarbeitet / Fertig*, a dot in the contents in the Mac's colours), summary and facts: the book's fields (`factFields`) and the scene's extra ones, plus *Feld hinzufügen …* for one more (kept once it has a value). An empty field shows in grey what the scene takes over from its chapter or part. A value that names a wiki entry (`[[Seehaus]]` or simply a known name) gets a button that opens it.
+- **Its chapter and part:** the chapter's title and facts, and the part's facts, below the scene's (a chapter's sheet has only those).
+- **The Mac's rules:** which fields a scene shows, the order facts are written in, dropping empty ones and what a scene inherits are the Mac's own code: `Manifest.factRows`, `setFact`, `inheritedFact`, `effectiveFacts` and `Fact.setting` moved from the Mac's `BookSession` and `Timeline.swift` into `WikiModel.swift`, which both apps compile. A test writes a scene's details on the device and compares the file byte for byte with what the same calls write on the Mac.
+- **Written as typing pauses** (0.6 s, and when the sheet closes or the app is left), and only what the writer changed, onto the files as they are then (`MobileBook.applyDetails`): a sync in between keeps everything else it brought, and a scene or `manuscript.yaml` that didn't change isn't written. Front matter written by hand stays byte for byte until one of its fields changes. The text of the scene is never touched; the editor writes only the text, reading the file again first.
+- Tried on the simulated iPhone and iPad: status, a fact naming a wiki entry, a chapter fact that another scene then shows in grey, the wiki button, a chapter's own sheet (checked in the files). Not on the device: the book's own details (title, authors, language, quotation marks, which fields scenes have) and the timeline.
+
+## Spelling
+
+As on the Mac (DESIGN.md §7, *Spelling*), the app checks the open scene itself, right after loading it and a moment after typing stops, and the editor draws red wavy lines; WebKit's own check and autocorrection stay off, so names and dialect aren't "fixed". The dictionary is iOS's (`UITextChecker`) for the book's language (`de` → `de_DE`); the rules are the Mac's own code, moved from its `Spelling.swift` into ZadurCore's `SpellingRules.swift`, which both apps compile: the wiki's names count as right (also their parts, with genitive s, and -ens after s, ß, x, z), and so do the book's words (`words:` in `manuscript.yaml`); comments aren't checked; German books get the apostrophe hint („Gabriela's“ → „Gabrielas“) as a quieter blue line.
+
+- **On a marked word** (the cursor in it or at its end, or the word selected), a row above the keyboard shows up to three suggestions; a tap replaces the word (one edit, undoable). The „…“ menu has more suggestions, *Für dieses Buch erlauben* (into the book's word list, so it travels with the book and counts on the Mac too) and *Ignorieren* (until the book is closed). For a hint, the row offers the German form, and the menu says why and offers *so lassen*. The editor reports the marked word under the cursor in its `cursor` message (`spelling`); the Mac ignores that message.
+- **Library › Rechtschreibung:** *Unbekannte Wörter markieren*, on by default (the Mac's Darstellung ▸ Rechtschreibfehler markieren). If iOS has no dictionary for the book's language, nothing is marked and the Protokoll says so.
+- Nothing goes into iOS's dictionary: the Mac's „Ins macOS-Wörterbuch“ has no counterpart here.
+- **Not on the device:** the Mac's window that lists every unknown word of the book (*Rechtschreibung prüfen …*).
+
+## The editor
+
+The device writes in the Mac's editor (`editor/`, CodeMirror 6) in a `WKWebView`, built and copied into the app as for the Mac (two build steps in `project.yml`). So it has the Mac's live preview (italics, bold, quotes, scene breaks), comments and TODOs, the book's quotation marks and dashes while typing, and it keeps the text exactly as written, a final line break included (the plain `TextEditor` before it didn't).
+
+- **One editor per app**, made when a book opens (the page takes about a second to start), and moved from scene to scene, as on the Mac (`WebEditor.swift`).
+- **Writing to disk:** 0.6 s after typing stops, and before a version, a sync, a new server, another scene, the library or leaving the app. Only the scene's text is written; its title (front matter) is read from the file each time, so a rename in between isn't undone. A scene deleted in the meantime isn't written back.
+- **Reloading:** after a version is saved or the book is renamed, the scene stays as it is, with the cursor where it was. After a sync that brought a new version of the open scene, the editor shows the new text.
+- **Locked only while git may change the files** (syncing, merging, loading), so the keyboard stays up when a version is saved. The rest of the window (contents, buttons) waits during any git work as before.
+- **Above the keyboard** a format bar: *Kursiv*, *Fett*, *Zitat*, *Kommentar* (the Mac's buttons and symbols), and one to put the keyboard away. WebKit's own bar for web forms (arrows between fields, a tick) is removed: on iPhone by giving its content view a subclass without it, as apps commonly do; on iPad, by clearing the arrows from the keyboard's shortcut bar.
+- **Width:** where the comments' margin would squeeze the text (under 780 points: an iPhone, or an iPad upright with the contents beside the text), the margin is hidden (`zadur-narrow` in `editor.css`, set only by the app). Comments keep their numbered markers, and a comment shows in the text when the cursor is next to it. Under 500 points the text is 18 px instead of 19.
+- **Word counts** in the contents follow the open scene while typing (the editor's own count, as on the Mac).
+- **Not yet:** find and replace, focus mode, display settings, and comparing with an older version.
+- **On a device:** not tried yet. In the simulator, the keyboard's quote key gave Zadur's quotation marks (»…«); whether iOS's smart punctuation gets there first on a real iPhone is to be checked.
+
+## Scenes and chapters
+
+The device edits a book's structure as the Mac's navigator does, with the Mac's labels and rules:
+
+- **Each scene** has a context menu (long press): *Szene umbenennen …*, *Neue Szene danach*, *In Kapitel verschieben* and *Szene löschen …*. Swiping left also offers *Löschen*. Dragging a scene reorders it within its chapter; to another chapter it goes with *In Kapitel verschieben* (to the chapter's end).
+- **Each chapter** has a "…" button in its heading: *Kapitel umbenennen …*, *Neue Szene in diesem Kapitel*, *Neues Kapitel danach*, *Kapitel nach oben* / *nach unten* and *Kapitel auflösen (Szenen bleiben)*.
+- **"+"** at the bottom of the contents makes a *Neue Szene* after the open one (or at the end of the book) or a *Neues Kapitel*; either opens its new scene. The open scene can also be renamed from its title at the top.
+- **Same rules as the Mac.** IDs, new scenes' places and new chapters' names ("Kapitel N") come from shared code in `Manifest.swift`, which the Mac's `Book` now uses too. A scene title goes into the scene's front matter; without one, the contents show its first words.
+- **Deleting** says whether the scene is in a saved version (then it stays in the history) or would be lost for good. Side by side (iPad), the next scene opens in its place.
+- **Changes go into the next version** like edits: its subject says *Neu: …*, *Entfernt: …* and *Struktur geändert*, as on the Mac.
+- **While saving or syncing**, the structure can't change; a change asked for at that moment is refused with a note instead of being skipped silently.
+
+Two things about iOS met on the way:
+
+- **Reordering in a SwiftUI `List`** (`onMove`): after the model applied a move, the list showed the old order, because it applied the move a second time on screen. A new `id` for the chapter's rows (from their order) makes the list draw them anew. The list can also hand a later gesture an outdated order, so moves are applied to the book's current order, with a range check.
+- **A confirmation dialog's action runs after the dialog has closed** (about 0.3 s later). A tap on *Version sichern* within that moment saves the version before the deletion; the deletion then goes into the next one. Nothing is lost, so it stays as it is.
+
+## What's in it
+
+| Part | What it does |
+|---|---|
+| `scripts/build-libgit2-ios.sh` | libgit2 1.9.7, libssh2 1.11.1 (with mbedTLS 3.6.8) and SecureTransport for HTTPS, as static libraries for iOS devices (arm64) and the simulator (arm64, x86_64). It makes `ZadurMobile/Vendor/libgit2.xcframework` with a module map (`import Clibgit2`). The XCFramework isn't checked in |
+| `ZadurMobile/Sources/LibGit2.swift` | A thin Swift layer: clone, status, `add --all` + commit, fetch, fast-forward, merge in memory, push, log. Credentials come from memory, and SSH host keys are trusted on first use |
+| `ZadurMobile/Sources/MobileBook.swift` | The Mac's `Book` on libgit2: reading and writing scenes, changing the structure, and `saveVersion` with the same subject and trailers (a port of `Book.saveVersion`), plus a reduced sync (save → fetch → fast-forward or merge → push) |
+| `ZadurMobile/Sources/ServerMerge.swift`, `MergeView.swift` | Merging with the server's version, and the screen that asks the writer |
+| `ZadurMobile/Sources/WebEditor.swift` | The Mac's editor (`editor/`) in a web view: loading and reading a scene's text, settings, the format bar |
+| `ZadurMobile/Sources/HistoryViews.swift` | The Verlauf: a scene's versions and snapshots, comparing, bringing one back |
+| `ZadurMobile/Sources/WikiViews.swift` | The wiki: entries by kind, search, new entries and notes, an entry's fields, where it occurs |
+| `ZadurMobile/Sources/CommentViews.swift` | The book's comments and TODOs: list, filter, jump, settle |
+| `ZadurMobile/Sources/Spelling.swift` | The spelling check with iOS's dictionaries (`SpellChecker`), and the suggestions above the keyboard |
+| `ZadurMobile/Sources/DetailsViews.swift` | A scene's and a chapter's details (title, status, summary, facts), read and written by `MobileBook.details` / `applyDetails` |
+| `ZadurMobile/Sources/ServerLogin.swift` | Logins for HTTPS servers in the keychain, one per server; the server's refusals as plain messages |
+| `ZadurMobile/Sources/DeviceKey.swift` | The device's own SSH key (P-256), made on the device and kept in its keychain (`ThisDeviceOnly`, not synced) |
+| `ZadurMobile/Sources/Views.swift`, `AppModel.swift` | Library (books on the device, *Neues Buch*, *Buch vom Server laden* with address and public key, who writes); table of contents with word counts, where scenes and chapters are added, renamed, moved and deleted; the editor and its format bar; toolbar buttons *Version sichern*, *Abgleichen*, *Verlauf* |
+| `Zadur-Icon-Kit/ZadurIcons.xcassets` | The app icon: the kit's plain z (`ZadurPlain`); the Mac has the z with the period (`AppIcon`) |
+| `scripts/run-on-iphone.sh`, `ZadurMobile/Signing.xcconfig` | Build, sign, install and start on a real device |
+| `scripts/upload-testflight.sh`, `ZadurMobile/Resources/PrivacyInfo.xcprivacy` | Build, sign and upload to App Store Connect for TestFlight; Apple's privacy manifest ([docs/testflight.md](testflight.md)) |
+| `ZadurMobile/Sources/AboutViews.swift` | *Über Zadur*: the version and build, and the licences from `LICENSE` and `THIRD-PARTY-NOTICES.md` |
+| `ZadurMobile/TestServer/` | Test servers, `BookMaker` (Mac side, uses ZadurCore) and `measure.sh` |
+| `scripts/test-mobile-merge.sh`, `ZadurMobile/Tests/` | Compares the app's merging with the Mac's |
+
+## What works
+
+Each of these was tried in the simulator, and the Mac side was checked with the git program and with ZadurCore's own `Git.log`:
+
+| | `git://` (daemon) | smart HTTP | SSH (key) | file path |
+|---|---|---|---|---|
+| clone | ✓ | ✓ | ✓ | ✓ (simulator only, see below) |
+| push | ✓ | ✓ | ✓ | ✓ |
+| fetch + fast-forward | ✓ | ✓ | ✓ | ✓ |
+
+- **Round trip.** In the app (by hand, over SSH), I edited „Am Steg“ and tapped *Version sichern*. The app saved a version with the subject `Bearbeitet: „Am Steg“ · +2 Wörter` and the trailers `Crea-Words: 190`, `Crea-Words-Delta: +2`, `Crea-Scenes: mdbce0`. *Abgleichen* sent it. `git log` on the bare repository shows it, `git fsck` is clean, and ZadurCore's `Git.Commit.trailers` reads the same values. Then ZadurCore changed the scene on the Mac and pushed. *Abgleichen* on the iPad fast-forwarded and showed the new text and word count.
+- **Merge.** Both sides saved a version on different scenes, then the iPad synced. libgit2 merged cleanly. The app made `Mit dem Server zusammengeführt` with `Crea-Words` and `Crea-Merged-From: origin/main <tip>`, as the Mac writes it, and pushed. The Mac sees the merge.
+- **Conflict.** Both sides changed the same passage, or one side deleted a scene the other went on writing: the app asks, see [Merging](#merging).
+- **SSH.** The device makes a P-256 key in its keychain and shows the public half to add to the server. libssh2 gets the key from memory, and the server logs `Accepted publickey … ECDSA`. The host key is stored on first use, per host and port as ssh's known_hosts does, and refused if it changes later. There is no way yet to forget a key that changed on purpose (a reinstalled server) other than deleting the app.
+- **File path:** works in the simulator only, because simulator apps can read the Mac's disk. On a device this would mean a folder from the Files app (security-scoped URL); that's untested and not a goal.
+- **HTTPS with a name and token** (2026-12-12): see [Name and token (HTTPS)](#name-and-token-https).
+
+## Merging
+
+*Abgleichen* merges when both sides have new versions, by the Mac's rules (DESIGN.md §8): the structure as a structure, a scene's title block and prose each on their own. The rules are the Mac's own code: they moved from `Adoption.swift` to `ZadurCore/Sources/ZadurCore/Merging.swift`, which both apps compile.
+
+Where both sides changed the same passage, a screen asks, in book order: *Dieses iPhone* (or *iPad*) and *Server* below each other (side by side on the iPad), with **Diese Fassung / Beide behalten / Selbst formulieren …**. The words that differ are marked. A scene deleted on one side and changed on the other offers **Szene behalten / Szene löschen**.
+
+- **Nothing changes until it's decided.** libgit2 merges in memory; the book's files and versions change only with *Abschließen*. So *Später*, or iOS ending the app, leaves the book as it was. The decisions so far are kept in the book's `.git/zadur-merge.json` and count again if both sides still have the same versions.
+- **If sending fails** after *Abschließen*, the merged version stays on the device and the next *Abgleichen* sends it.
+- **Not taken over:** the Mac's search for a scene's ancestor from before an import (by title).
+
+`scripts/test-mobile-merge.sh <simulator UDID> [cases]` checks it against the Mac: ZadurCore makes books that two sides went on writing (hand-written cases and random ones) and merges them with the git program; the app then merges the same books in the simulator. It has to ask the same questions, and with the same answers come out with the same files, byte for byte, and the same version message. On 2026-12-11 it did in 417 cases, 213 of them with something to decide.
+
+## Numbers
+
+Simulator "iPad Air 11-inch (M4)", iOS 27.2, Release build, servers on the same Mac. Each figure is the median of 5 runs, each with a fresh clone. The timer runs on the app's git queue itself, so it doesn't count waiting for the main thread.
+
+Two synthetic books made with ZadurCore: 3 parts, 30 chapters, 150 scenes, about 204,000 words.
+
+- **large**: 42 versions, words from a 200-word list. The text compresses unusually well, so the pack is 480 KB (1.2 MB of text).
+- **heavy**: 302 versions, words made up from a 20,000-word vocabulary. The text compresses about like prose (gzip 43 %), so the pack is 1.33 MB (2.5 MB of text). It is the more realistic one.
+
+| ms | clone | open¹ | table of contents² | version (commit)³ | push |
+|---|---|---|---|---|---|
+| large, `git://` | 101 | 1 | 87 | 84 | 58 |
+| large, HTTP | 144 | 1 | 86 | 84 | 87 |
+| large, SSH | 162 | 1 | 88 | 84 | 113 |
+| large, path | 89 | 1 | 86 | 84 | 5 |
+| heavy, `git://` | 137 | 1 | 125 | 120 | 58 |
+| heavy, HTTP | 171 | 1 | 126 | 120 | 86 |
+| heavy, SSH | 189 | 1 | 124 | 121 | 113 |
+| heavy, path | 85 | 1 | 118 | 131 | 5 |
+
+¹ `git_repository_open` plus parsing `manuscript.yaml` (Yams).
+² Reading all 150 scenes, with front matter and word counts.
+³ Status, the scenes' old versions and `totalWords()`; the word count of all scenes is most of it and could be cached.
+
+**Fetching a change from the Mac** (heavy, SSH, 1 new version): fetch 95 ms, fast-forward 4 ms. **Merge sync** (sample book, SSH): fetch 112 ms, merge 8 ms, push 105 ms.
+
+**Simulator timings are optimistic.** The simulator runs natively on the Mac's CPU, with no thermal or energy limits, on the Mac's SSD, and over loopback: no latency, no TLS. The CPU-bound parts (table of contents, version) should be similar on an M4 iPad and slower on iPhones and older iPads. Over a real network the round trips dominate. SSH needs a handshake and auth (several round trips) and HTTP needs 2–3 requests per operation, so a clone of 0.5–1.5 MB or a sync will likely take a second or a few, not 0.1–0.2 s. That is an estimate, not measured.
+
+**App size** (Release, arm64 device build, from the link map, after dead stripping):
+
+| | linked size |
+|---|---|
+| libgit2 | 1.04 MB |
+| mbedTLS (only crypto is used, for SSH) | 0.23 MB |
+| libssh2 | 0.11 MB |
+| **libgit2 + SSH, total** | **≈ 1.35 MB** |
+| Yams | 0.47 MB |
+| the app's own Swift | 0.36 MB |
+
+The whole executable is 3.6 MB (2.7 MB stripped), and the whole `.app` zips to 1.3 MB. So libgit2 with SSH adds roughly 1.4 MB uncompressed, which is well under 1 MB in an App Store download. The static library in the XCFramework is bigger (4.1 MB for devices) because the linker drops what isn't used.
+
+## What ZadurCore can share
+
+ZadurCore doesn't build for iOS as a whole. I compiled every file for the iOS simulator. **10 of 36 files use Mac-only APIs:**
+
+| File | Why not on iOS |
+|---|---|
+| `Git.swift`, `Tools.swift`, `RepositoryGuard.swift`, `Backup.swift`, `Exporter.swift`, `Keys.swift` | `Process` (running git, ssh-keygen, pandoc …) |
+| `Safety.swift`, `Signing.swift` | `FileManager.homeDirectoryForCurrentUser` |
+| `ServerLogin.swift` | `SecKeychain`, `kSecUseKeychain` (the Mac's file keychains) |
+| `Timestamp.swift` | `CMSDecoder` (Mac-only CMS API for timestamp tokens) |
+
+The other 26 compile, but many need `Git` at runtime: `Book`, `Sync`, `Adoption`, `Experiments`, `Importer`, `Proofs`, `Stats`, `HistoryGraph`, `BookCopy`, `Feedback`.
+
+- **Used unchanged by the app** (compiled from ZadurCore's folder by path): `ZadurCore.swift` (`ZadurID`, `TextStats`, `Slug`, `Snapshots`), `Manifest.swift`, `SceneFile.swift`, `Merging.swift`, `WordDiff.swift`, `WikiModel.swift` (split from `Wiki.swift`; it also has the rules for scene, chapter and part facts) and `CriticMarkup.swift` (split from `Notes.swift`), `SpellingRules.swift` (from the Mac's `Spelling.swift`), with Yams.
+- **Copied into a shim** (`PortableShims.swift`): `QuoteStyle` (from `Typography.swift`), because `Typography` extends `Book` and uses `ExportQuotes` from `Export.swift`, so compiling it pulls in `Book` → `Git`.
+- **Ported to libgit2:** `Git` (the subset that's needed) → `GitRepository`; `Book.saveVersion` → `MobileBook.saveVersion`; a reduced `Sync`.
+
+For a real app, split ZadurCore into a portable part (Crea format, scenes, manifest, wiki model, typography, text statistics, word diff, statistics from commit trailers) and the git engine behind a small interface. The Mac would keep the git program, iOS would use libgit2, or one day both use libgit2. The Mac's merge rules already are such a part (`Merging.swift`).
+
+## Open questions
+
+- **SSH keys on iOS.** It works with one key per device, made on the device and kept in its keychain. The writer adds the public key to Gitea once per device, which is also more secure than copying the Mac's key. Limits:
+  - libssh2 with mbedTLS has **no Ed25519**, only RSA and ECDSA. Gitea and GitHub accept ECDSA. For Ed25519, libssh2 would need OpenSSL (larger, more to build).
+  - With mbedTLS, libssh2 can't derive the public key from an ECDSA private key, so the app passes both.
+  - Possible next step: a **Secure Enclave** key that never leaves the chip. libgit2's `git_credential_ssh_custom_new` takes a signing callback; this would need `libssh2.h` in the module map, and it is untested.
+  - The Mac's `ServerLogin`/`Keys` code can't be reused (file keychains, ssh-keygen).
+- **Where the working copy lives.** The spike keeps books in the app's own container (`Documents/Books`, visible in Files under *On My iPad › Zadur*). Recommendation: keep it there, not in iCloud Drive. iCloud syncs folders file by file and evicts files to save space ("Optimise Storage"), so a `.git` folder can break the way DESIGN.md warns about for Nextcloud on the Mac. The git server is the sync. The app container is in the device backup.
+- **Merges and conflicts** (solved 2026-12-11): see [Merging](#merging).
+- **Who wrote a version** (solved 2026-12-11). iOS has no git config, so the app has its own name and e-mail, asked for when a book is first open and suggested from the book's last version. Without them, versions fall back to the book's first author with `zadur@localhost`, as on a Mac without git config.
+- **What the spike leaves out.** Experiments (branches), milestones (tags: fetched, not sent), the feedback inbox, signing (the Mac uses ssh-keygen/gpg; on iOS it would need its own sshsig in CryptoKit), timestamps (`CMSDecoder` is Mac-only), and export (see licences).
+- **HTTPS.** Works in the simulator (see [Name and token (HTTPS)](#name-and-token-https)). libgit2 uses Apple's SecureTransport here, which Apple deprecated long ago but still ships. libgit2 2.0 is in RC; check whether it keeps SecureTransport. Otherwise use mbedTLS with a CA bundle, or a custom libgit2 transport on `URLSession`.
+- **iOS life cycle.** The app asks iOS for a little more time when it's left during a sync (not tried on a device), and sync could run when the book opens or closes.
+- **Editor** (solved 2026-12-12): the Mac's editor, see [The editor](#the-editor).
+- **On a device.** Runs on the user's iPhone since 2026-12-11 (`scripts/run-on-iphone.sh`); loading over an SSH port other than 22 led to host keys per host and port. Still to do: longer real use, over Wi-Fi and mobile data, with real network numbers.
+
+## Licences
+
+- **libgit2**: GPL-2.0 with the *linking exception*. It may be linked into any program and that program distributed without GPL restrictions coming from libgit2, so the App Store is fine. Its bundled parts:
+  - zlib (zlib licence), PCRE2 and wildmatch (BSD), llhttp, SHA-1 collision detection and ntlmclient (MIT; ntlmclient isn't compiled in).
+  - `deps/xdiff` (diff and merge, from git) carries **LGPL-2.1-or-later** headers, and libgit2's `COPYING` doesn't say whether the linking exception covers it. Other App Store apps ship libgit2 (Working Copy, for example). It's worth a short look before shipping, but it doesn't look like a blocker. I'm not a lawyer.
+- **libssh2**: BSD-3-Clause. **mbedTLS**: Apache-2.0 or GPL-2.0-or-later; under Apache-2.0 it fits a GPL-3.0 app. **Yams**: MIT.
+- **Zadur** itself is GPL-3.0 and the user holds the rights, so they can publish it in the App Store despite the App Store's terms. That only holds while they hold all the rights: contributions from others would need their permission (a CLA).
+- **Pandoc** is GPL without such an exception and **must not go into the iOS app**. iOS can't run programs anyway, so export on iOS needs another route.
+- Since 2026-12-14 `THIRD-PARTY-NOTICES.md` covers both apps: `scripts/third-party-notices.sh` adds libgit2's `COPYING` (with its bundled parts), libssh2's and Mbed TLS's licences. The phone shows them under *Über Zadur › Lizenzen*.

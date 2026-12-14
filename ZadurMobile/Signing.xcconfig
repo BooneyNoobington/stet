@@ -1,0 +1,5 @@
+// Building Zadur mobile for a real iPhone or iPad needs your Apple developer team. It stays out
+// of git: put this line, with your team's ID, into ZadurMobile/Signing.local.xcconfig
+//   DEVELOPMENT_TEAM = ABCDE12345
+// The simulator needs none.
+#include? "Signing.local.xcconfig"

@@ -11,3 +11,10 @@ Zadur.xcodeproj/
 Zadur/Info.plist
 Zadur/QuickLook*/Info.plist
 Zadur/QuickLook*/*.entitlements
+
+# Zadur mobile: built by scripts/build-libgit2-ios.sh
+ZadurMobile/Vendor/
+ZadurMobile/Signing.local.xcconfig
+ZadurMobile/TestServer/BookMaker/.build/
+ZadurMobile/TestServer/BookMaker/.swiftpm/
+ZadurMobile/TestServer/BookMaker/Package.resolved

@@ -53,6 +53,7 @@ final class CreaNamesTests: TempDirTestCase {
         XCTAssertEqual(first.count, 1)
         XCTAssertEqual(first.first?.trailers["Words"], "6")
         XCTAssertTrue(try String(contentsOf: book.appendingPathComponent(".gitignore"), encoding: .utf8).contains(".local/"))
+        XCTAssertTrue(Manifest.gitignore.contains("\n\(Book.localFolder)/\n"), "the device's own folder stays out of versions")
         let outerAfter = await outerGit.headCommit()
         XCTAssertEqual(outerAfter, outerHead, "the outer repository is untouched")
         let again = try await opened.startHistoryIfNeeded()

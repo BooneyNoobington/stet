@@ -316,7 +316,7 @@ private struct ConflictDetail: View {
                             PassageChoice(
                                 main: main, experiment: experiment,
                                 mainLabel: adoption.mainLabel, otherLabel: adoption.otherLabel,
-                                choice: adoption.passages[conflict.path]?[index],
+                                choice: adoption.decisions.passages[conflict.path]?[index],
                                 choose: { session.choose($0, for: conflict, passage: index) }
                             )
                         }
@@ -325,21 +325,21 @@ private struct ConflictDetail: View {
                     WholeChoice(
                         text: "\(adoption.mainLabel): Szene gelöscht. \(adoption.otherLabel): Szene bearbeitet.",
                         options: [("Szene behalten", .keep), ("Szene löschen", .delete)],
-                        choice: adoption.wholeFile[conflict.path],
+                        choice: adoption.decisions.wholeFile[conflict.path],
                         choose: { session.choose($0, forWhole: conflict) }
                     )
                 case .deletedInExperiment:
                     WholeChoice(
                         text: "\(adoption.otherLabel): Szene gelöscht. \(adoption.mainLabel): Szene bearbeitet.",
                         options: [("Szene behalten", .keep), ("Szene löschen", .delete)],
-                        choice: adoption.wholeFile[conflict.path],
+                        choice: adoption.decisions.wholeFile[conflict.path],
                         choose: { session.choose($0, forWhole: conflict) }
                     )
                 case .whole:
                     WholeChoice(
                         text: "„\(conflict.path)“ wurde auf beiden Seiten geändert und lässt sich nicht absatzweise zusammenführen.",
                         options: [(adoption.mainLabel, .main), (adoption.otherLabel, .experiment)],
-                        choice: adoption.wholeFile[conflict.path],
+                        choice: adoption.decisions.wholeFile[conflict.path],
                         choose: { session.choose($0, forWhole: conflict) }
                     )
                 }
