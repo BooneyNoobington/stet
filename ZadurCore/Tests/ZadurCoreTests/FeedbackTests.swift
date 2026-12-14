@@ -69,6 +69,34 @@ final class FeedbackTests: TempDirTestCase {
         XCTAssertEqual(book.notes().count, 1)
     }
 
+    /// A reader's comments carry the reader's name; the author's own don't.
+    func testWhoseCommentsCarryAName() async throws {
+        let book = try await makeBook()
+        try await git(["config", "user.name", "Gisela Brandt"], in: book.url)
+        let reader = await book.readerName(fallback: "Konto")
+        XCTAssertEqual(reader, "Gisela Brandt")
+        try await git(["config", "user.name", "erika"], in: book.url)
+        let author = await book.readerName(fallback: "Konto")
+        XCTAssertNil(author, "a first name is enough")
+        try await git(["config", "user.name", ""], in: book.url)
+        let account = await book.readerName(fallback: "Konto")
+        XCTAssertEqual(account, "Konto", "no name in git: the account's")
+        XCTAssertEqual(CriticMarkup.authorsLine(["Anna", "Ben", "Cem"]), "Anna, Ben und Cem")
+    }
+
+    /// "My book" (a pen name) stays on this device: the mark is in `.local/`, which git ignores.
+    func testMarkingABookAsOnesOwn() async throws {
+        let book = try await makeBook()
+        XCTAssertFalse(CriticMarkup.OwnBookMark.isSet(in: book.url))
+        try CriticMarkup.OwnBookMark.set(true, in: book.url)
+        XCTAssertTrue(CriticMarkup.OwnBookMark.isSet(in: book.url))
+        let status = try await git(["status", "--porcelain", "--untracked-files=all"], in: book.url)
+        XCTAssertEqual(status, "", "never part of a version")
+        try CriticMarkup.OwnBookMark.set(false, in: book.url)
+        XCTAssertFalse(CriticMarkup.OwnBookMark.isSet(in: book.url))
+        try CriticMarkup.OwnBookMark.set(false, in: book.url)
+    }
+
     /// Keys another program wrote stay when Zadur saves the entry (Crea spec §8).
     func testFeedbackKeysOfOtherProgramsAreKept() async throws {
         let book = try await makeBook()

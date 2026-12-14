@@ -36,6 +36,27 @@ struct NotesList: View {
             .padding(.horizontal, 10)
             .padding(.bottom, 6)
 
+            if let name = session.readerName {
+                let authors = CriticMarkup.authorsLine(session.manifest.authors)
+                VStack(alignment: .leading, spacing: 4) {
+                    if session.markedOwnBook {
+                        Text("Auf diesem Mac als dein Buch markiert: deine Kommentare tragen keinen Namen.")
+                        Button("Markierung aufheben") { Task { await session.setOwnBook(false) } }
+                    } else {
+                        Text("Das Buch ist von \(authors), nicht von dir: deine Kommentare beginnen mit „@\(name):“, damit man sie erkennt. Der Name kommt aus Git (user.name), sonst aus deinem Benutzerkonto. Schreibst du selbst als \(authors)?")
+                        Button("Ja, es ist mein Buch") { Task { await session.setOwnBook(true) } }
+                            .help("Für Bücher unter anderem Namen: deine Kommentare tragen dann keinen Namen. Gilt nur auf diesem Mac.")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .buttonStyle(.link)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+            }
+
             if shown.isEmpty {
                 ContentUnavailableView(
                     filter == .todos ? "Keine TODOs" : "Keine Notizen",

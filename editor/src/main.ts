@@ -5,7 +5,7 @@ import { syntaxHighlighting } from "@codemirror/language";
 import { EditorState, type Extension, Transaction } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap, type ViewUpdate } from "@codemirror/view";
 import type { HostMessage, ZadurEditorAPI, StressTestResult } from "./api";
-import { type FormatState, formatState, runFormat, zadurKeymap } from "./commands";
+import { type FormatState, formatState, runFormat, setCommentAuthor, zadurKeymap } from "./commands";
 import { commentRail, criticDecorations, criticField } from "./critic";
 import { startDevHarness } from "./dev";
 import { livePreview } from "./livePreview";
@@ -13,8 +13,8 @@ import { defaultSettings, type EditorSettings, fontStacks, setSettings, settings
 import { type TextStats, textStats } from "./stats";
 import { proseHighlight, zadurTheme } from "./theme";
 import { typography } from "./typography";
-import { setWikiTerms, type WikiTerm, wikiExtensions, wikiField, wikiState } from "./wiki";
-import { misspellingField, setMisspellings } from "./spelling";
+import { setWikiTerms, termAt, type WikiTerm, wikiExtensions, wikiField, wikiState } from "./wiki";
+import { markedWordAt, misspellingField, setMisspellings } from "./spelling";
 import { searchField, setSearchMatches } from "./search";
 
 // ---------------------------------------------------------------------------
@@ -80,8 +80,39 @@ function postFormat(state: EditorState) {
   post({ type: "format", ...format });
 }
 
+let lastCursor = "";
+
+/** Tells the host which wiki name and marked word the cursor is on, and what is selected, when
+ *  that changes. */
+function postCursor(state: EditorState) {
+  const range = state.selection.main;
+  const term = termAt(state, range.head);
+  const selected = state.sliceDoc(range.from, range.to).trim();
+  const selection = selected.length <= 80 && !selected.includes("\n") ? selected : "";
+  const message = {
+    type: "cursor" as const,
+    wikiId: term?.id ?? null,
+    wikiTitle: term?.title ?? null,
+    selection,
+    spelling: markedWordAt(state),
+  };
+  const key = JSON.stringify(message);
+  if (key === lastCursor) return;
+  lastCursor = key;
+  post(message);
+}
+
 function onUpdate(update: ViewUpdate) {
   if ((update.docChanged || update.selectionSet) && !quiet) postFormat(update.state);
+  if (
+    (update.docChanged ||
+      update.selectionSet ||
+      update.startState.field(wikiField) !== update.state.field(wikiField) ||
+      update.startState.field(misspellingField) !== update.state.field(misspellingField)) &&
+    !quiet
+  ) {
+    postCursor(update.state);
+  }
   if (!update.docChanged || quiet) return;
   post({ type: "changed" });
   const now = Date.now();
@@ -193,6 +224,7 @@ const api: ZadurEditorAPI = {
     view.scrollDOM.scrollTop = 0;
     scheduleStats(0);
     postFormat(view.state);
+    postCursor(view.state);
     return { length: text.length };
   },
   getText: () => view.state.doc.toString(),
@@ -264,6 +296,9 @@ const api: ZadurEditorAPI = {
       view.dispatch({ changes: { from: range.from, to: range.to, insert: text }, selection: { anchor: range.from + text.length }, userEvent: "input" });
     }
     view.focus();
+  },
+  setCommentAuthor(name) {
+    setCommentAuthor(name);
   },
   commentRange(from, to, comment) {
     const passage = view.state.sliceDoc(from, to);

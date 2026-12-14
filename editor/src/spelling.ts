@@ -1,4 +1,4 @@
-import { StateEffect, StateField } from "@codemirror/state";
+import { type EditorState, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 
 /** A misspelled word as the host found it (UTF-16 offsets plus the word, to check it still fits). */
@@ -39,3 +39,22 @@ export const misspellingField = StateField.define<DecorationSet>({
   },
   provide: (field) => EditorView.decorations.from(field),
 });
+
+/** The marked word the cursor is in (or at either end of), or that the selection lies within. */
+export interface MarkedWord {
+  from: number;
+  to: number;
+  word: string;
+  kind: "hint" | null;
+}
+
+export function markedWordAt(state: EditorState): MarkedWord | null {
+  const { from, to } = state.selection.main;
+  let found: MarkedWord | null = null;
+  state.field(misspellingField).between(from, to, (start, end, value) => {
+    if (start > from || end < to) return;
+    found = { from: start, to: end, word: state.sliceDoc(start, end), kind: value === hintMark ? "hint" : null };
+    return false;
+  });
+  return found;
+}

@@ -1,4 +1,4 @@
-import { type Extension, type Range, StateEffect, StateField } from "@codemirror/state";
+import { type EditorState, type Extension, type Range, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -76,6 +76,14 @@ function find(state: WikiState, text: string, offset: number): Found[] {
   return found;
 }
 
+/** The wiki entry whose name is at `pos` (cursor inside or at either end of the name). */
+export function termAt(state: EditorState, pos: number): WikiTerm | null {
+  const wiki = state.field(wikiField);
+  if (!wiki.regex) return null;
+  const line = state.doc.lineAt(pos);
+  return find(wiki, line.text, line.from).find((hit) => hit.from <= pos && pos <= hit.to)?.term ?? null;
+}
+
 function build(view: EditorView): DecorationSet {
   const state = view.state.field(wikiField);
   if (!state.regex || view.state.field(settingsField).showWikiTerms === false) return Decoration.none;
@@ -139,11 +147,17 @@ function card(term: WikiTerm, open: (id: string) => void): HTMLElement {
   return dom;
 }
 
+/** What last moved or pressed over the text. A tap ("touch") brings WebKit's emulated mouse
+ *  events, which would open the card under the finger and leave it over the text; on iPad and
+ *  iPhone the bar above the keyboard opens the entry instead. A trackpad or mouse is "mouse". */
+let lastPointer = "mouse";
+
 export function wikiExtensions(open: (id: string) => void): Extension[] {
   return [
     underline,
     hoverTooltip(
       (view, pos) => {
+        if (lastPointer !== "mouse") return null;
         const state = view.state.field(wikiField);
         if (!state.regex || view.state.field(settingsField).showWikiTerms === false) return null;
         const line = view.state.doc.lineAt(pos);
@@ -154,6 +168,14 @@ export function wikiExtensions(open: (id: string) => void): Extension[] {
       { hoverTime: 450 },
     ),
     EditorView.domEventHandlers({
+      pointerdown(event) {
+        lastPointer = event.pointerType;
+        return false;
+      },
+      pointermove(event) {
+        lastPointer = event.pointerType;
+        return false;
+      },
       mousedown(event) {
         if (!event.metaKey) return false;
         const target = (event.target as HTMLElement).closest<HTMLElement>(".zadur-wiki-term");

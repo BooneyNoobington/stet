@@ -1,0 +1,755 @@
+import Clibgit2
+import Foundation
+
+// A thin Swift layer over libgit2 for the spike: exactly what Zadur mobile needs to clone a book,
+// save versions, send them and bring in the server's. All calls block; run them off the main actor.
+
+struct LibGit2Error: Error, LocalizedError {
+    let code: Int32
+    let operation: String
+    let message: String
+
+    var errorDescription: String? { "git \(operation): \(message) (\(code))" }
+}
+
+enum LibGit2 {
+    /// libgit2 has to be set up once per process.
+    static let setUp: Void = { git_libgit2_init() }()
+
+    static var version: String {
+        var major: Int32 = 0, minor: Int32 = 0, revision: Int32 = 0
+        git_libgit2_version(&major, &minor, &revision)
+        return "\(major).\(minor).\(revision)"
+    }
+
+    static func check(_ code: Int32, _ operation: String) throws {
+        guard code < 0 else { return }
+        throw error(code, operation)
+    }
+
+    static func error(_ code: Int32, _ operation: String, detail: String? = nil) -> LibGit2Error {
+        let last = git_error_last().flatMap { $0.pointee.message.map { String(cString: $0) } }
+        let message = [detail, last].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " – ")
+        return LibGit2Error(code: code, operation: operation, message: message.isEmpty ? "unbekannter Fehler" : message)
+    }
+}
+
+/// How this device logs in to the server. SSH keys come from memory (on iOS: the keychain),
+/// never from files in ~/.ssh, which iOS apps don't have.
+struct GitCredentials {
+    /// SSH user when the address names none; HTTP user.
+    var userName: String?
+    /// HTTP(S) password or access token.
+    var password: String?
+    /// OpenSSH or PEM private key text. libssh2 with mbedTLS reads RSA and ECDSA keys, not Ed25519.
+    var sshPrivateKey: String?
+    var sshPublicKey: String?
+    var sshPassphrase: String?
+}
+
+/// Who a version is by. iOS has no git config, so the app says it for every version.
+struct Author: Equatable {
+    var name: String
+    var email: String
+
+    /// nil unless both are there: git needs a name and an address.
+    init?(name: String, email: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let email = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !email.isEmpty else { return nil }
+        self.name = name
+        self.email = email
+    }
+
+    /// The address of versions nobody has put their name to, as on a Mac without a git identity.
+    static let placeholderEmail = "zadur@localhost"
+
+    static func fallback(_ name: String) -> Author { Author(name: name, email: placeholderEmail) ?? Author(name: "Zadur", email: placeholderEmail)! }
+}
+
+/// SSH host keys this device has met (trust on first use, like ssh's `accept-new`): a server
+/// whose key changed is refused. Stored as `host → SHA256:base64`, or `[host]:port` for a
+/// server on another port than 22, as ssh's known_hosts does: one machine may run several SSH
+/// servers, say its own and Gitea's.
+final class HostKeyStore {
+    let url: URL
+    private(set) var keys: [String: String]
+
+    init(url: URL) {
+        self.url = url
+        keys = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))) ?? [:]
+    }
+
+    /// True if `fingerprint` is the one stored for `host`, or `host` is new (then it is stored).
+    func trust(host: String, fingerprint: String) -> Bool {
+        if let known = keys[host] { return known == fingerprint }
+        keys[host] = fingerprint
+        try? JSONEncoder().encode(keys).write(to: url, options: .atomic)
+        return true
+    }
+
+    /// How `host` is stored, for a connection to `address` (`ssh://git@host:2222/…`,
+    /// `git@host:…`).
+    static func name(of host: String, at address: String?) -> String {
+        guard let address, address.contains("://"), let port = URLComponents(string: address)?.port, port != 22 else { return host }
+        return "[\(host)]:\(port)"
+    }
+}
+
+/// State shared with libgit2's C callbacks during one network operation.
+final class RemoteContext {
+    let credentials: GitCredentials
+    let hostKeys: HostKeyStore?
+    /// The server's address, for the port its host key belongs to.
+    var address: String?
+    private(set) var credentialRequests = 0
+    private var passwordsGiven = 0
+    /// Set when the server wants a name and password this device hasn't got, or refused them.
+    private(set) var loginProblem: LoginError.Problem?
+    /// The host whose TLS certificate this device doesn't trust.
+    private(set) var untrustedHost: String?
+    private(set) var failure: String?
+    private(set) var rejectedRefs: [String] = []
+    private(set) var hostKeyFingerprint: String?
+    private(set) var receivedObjects = 0
+    private(set) var receivedBytes = 0
+
+    init(credentials: GitCredentials = GitCredentials(), hostKeys: HostKeyStore? = nil) {
+        self.credentials = credentials
+        self.hostKeys = hostKeys
+    }
+
+    func install(_ callbacks: inout git_remote_callbacks) {
+        callbacks.payload = Unmanaged.passUnretained(self).toOpaque()
+        callbacks.credentials = { out, _, userFromURL, allowed, payload in
+            guard let out, let payload else { return -1 }
+            let context = Unmanaged<RemoteContext>.fromOpaque(payload).takeUnretainedValue()
+            return context.credential(out, userFromURL.map { String(cString: $0) }, allowed)
+        }
+        callbacks.certificate_check = { cert, valid, host, payload in
+            guard let cert, let payload else { return -1 }
+            let context = Unmanaged<RemoteContext>.fromOpaque(payload).takeUnretainedValue()
+            return context.checkCertificate(cert, valid: valid != 0, host: host.map { String(cString: $0) } ?? "")
+        }
+        callbacks.transfer_progress = { stats, payload in
+            guard let stats, let payload else { return 0 }
+            let context = Unmanaged<RemoteContext>.fromOpaque(payload).takeUnretainedValue()
+            context.receivedObjects = Int(stats.pointee.received_objects)
+            context.receivedBytes = Int(stats.pointee.received_bytes)
+            return 0
+        }
+        callbacks.push_update_reference = { refname, status, payload in
+            guard let payload, let status else { return 0 }
+            let context = Unmanaged<RemoteContext>.fromOpaque(payload).takeUnretainedValue()
+            context.rejectedRefs.append("\(refname.map { String(cString: $0) } ?? "?"): \(String(cString: status))")
+            return 0
+        }
+    }
+
+    private func credential(_ out: UnsafeMutablePointer<UnsafeMutablePointer<git_credential>?>, _ userFromURL: String?, _ allowed: UInt32) -> Int32 {
+        credentialRequests += 1
+        // libgit2 asks again after a refused login; don't loop forever.
+        guard credentialRequests <= 4 else {
+            failure = "Der Server hat die Anmeldung abgelehnt."
+            return GIT_EAUTH.rawValue
+        }
+        let user = userFromURL ?? credentials.userName ?? "git"
+        if allowed & GIT_CREDENTIAL_SSH_MEMORY.rawValue != 0, let key = credentials.sshPrivateKey {
+            return git_credential_ssh_key_memory_new(out, user, credentials.sshPublicKey, key, credentials.sshPassphrase)
+        }
+        if allowed & GIT_CREDENTIAL_USERNAME.rawValue != 0 {
+            return git_credential_username_new(out, user)
+        }
+        if allowed & GIT_CREDENTIAL_USERPASS_PLAINTEXT.rawValue != 0 {
+            // Asked again means refused: trying the same password again won't help.
+            passwordsGiven += 1
+            guard let password = credentials.password, !password.isEmpty else {
+                loginProblem = .missing
+                return GIT_EAUTH.rawValue
+            }
+            guard passwordsGiven == 1 else {
+                loginProblem = .refused
+                return GIT_EAUTH.rawValue
+            }
+            return git_credential_userpass_plaintext_new(out, credentials.userName ?? userFromURL ?? "", password)
+        }
+        failure = "Keine passende Anmeldung (Server will Typen \(allowed))."
+        return GIT_PASSTHROUGH.rawValue
+    }
+
+    private func checkCertificate(_ cert: UnsafeMutablePointer<git_cert>, valid: Bool, host: String) -> Int32 {
+        guard cert.pointee.cert_type == GIT_CERT_HOSTKEY_LIBSSH2 else {
+            // TLS: SecureTransport has checked the chain against the device's trust store.
+            if valid { return 0 }
+            untrustedHost = host
+            return GIT_ECERTIFICATE.rawValue
+        }
+        let hostKey = UnsafeMutableRawPointer(cert).assumingMemoryBound(to: git_cert_hostkey.self).pointee
+        guard hostKey.type.rawValue & GIT_CERT_SSH_SHA256.rawValue != 0 else { return GIT_PASSTHROUGH.rawValue }
+        let digest = withUnsafeBytes(of: hostKey.hash_sha256) { Data($0) }
+        let fingerprint = "SHA256:" + digest.base64EncodedString().replacingOccurrences(of: "=", with: "")
+        hostKeyFingerprint = fingerprint
+        guard let hostKeys else { return valid ? 0 : GIT_PASSTHROUGH.rawValue }
+        let server = HostKeyStore.name(of: host, at: address)
+        if hostKeys.trust(host: server, fingerprint: fingerprint) { return 0 }
+        failure = "Der Schlüssel des Servers \(server) hat sich geändert (\(fingerprint))."
+        return GIT_ECERTIFICATE.rawValue
+    }
+
+    func check(_ code: Int32, _ operation: String) throws {
+        guard code < 0 else { return }
+        if let loginProblem {
+            throw LoginError(problem: loginProblem, server: address.flatMap(ServerLogins.server(of:))?.name ?? "Der Server")
+        }
+        if let untrustedHost { throw UntrustedCertificate(host: untrustedHost) }
+        let last = git_error_last().flatMap { $0.pointee.message.map { String(cString: $0) } } ?? ""
+        let server = address.flatMap(ServerLogins.server(of:))?.name ?? "Der Server"
+        if last.contains("status code: 403") { throw ServerRefusal.forbidden(server: server) }
+        if last.contains("status code: 404") { throw ServerRefusal.notFound }
+        throw LibGit2.error(code, operation, detail: failure)
+    }
+}
+
+/// Runs `body` with `strings` as a `git_strarray`.
+private func withStrArray<T>(_ strings: [String], _ body: (UnsafeMutablePointer<git_strarray>) throws -> T) rethrows -> T {
+    var pointers: [UnsafeMutablePointer<CChar>?] = strings.map { strdup($0) }
+    defer { pointers.forEach { free($0) } }
+    return try pointers.withUnsafeMutableBufferPointer { buffer in
+        var array = git_strarray(strings: buffer.baseAddress, count: buffer.count)
+        return try body(&array)
+    }
+}
+
+extension git_oid {
+    var hex: String {
+        var copy = self
+        return String(cString: git_oid_tostr_s(&copy))
+    }
+}
+
+/// A repository (a book's working copy) opened with libgit2.
+final class GitRepository {
+    static let remoteName = "origin"
+
+    private let pointer: OpaquePointer
+    let directory: URL
+
+    private init(pointer: OpaquePointer, directory: URL) {
+        self.pointer = pointer
+        self.directory = directory
+    }
+
+    deinit { git_repository_free(pointer) }
+
+    static func open(_ directory: URL) throws -> GitRepository {
+        _ = LibGit2.setUp
+        var repository: OpaquePointer?
+        try LibGit2.check(git_repository_open(&repository, directory.path), "open")
+        return GitRepository(pointer: repository!, directory: directory)
+    }
+
+    /// A new repository whose first branch is `main`, as the Mac's `git init --initial-branch=main`.
+    /// `bare`: one without files, as on a server.
+    static func create(at directory: URL, bare: Bool = false) throws -> GitRepository {
+        _ = LibGit2.setUp
+        var options = git_repository_init_options()
+        git_repository_init_options_init(&options, UInt32(GIT_REPOSITORY_INIT_OPTIONS_VERSION))
+        options.flags = GIT_REPOSITORY_INIT_MKPATH.rawValue | (bare ? GIT_REPOSITORY_INIT_BARE.rawValue : 0)
+        var repository: OpaquePointer?
+        try "main".withCString { head in
+            options.initial_head = head
+            try LibGit2.check(git_repository_init_ext(&repository, directory.path, &options), "init")
+        }
+        return GitRepository(pointer: repository!, directory: directory)
+    }
+
+    static func clone(from address: String, to directory: URL, context: RemoteContext) throws -> GitRepository {
+        _ = LibGit2.setUp
+        var options = git_clone_options()
+        git_clone_options_init(&options, UInt32(GIT_CLONE_OPTIONS_VERSION))
+        context.address = address
+        context.install(&options.fetch_opts.callbacks)
+        var repository: OpaquePointer?
+        try context.check(git_clone(&repository, address, directory.path, &options), "clone")
+        return GitRepository(pointer: repository!, directory: directory)
+    }
+
+    // MARK: Looking
+
+    func resolve(_ reference: String) -> git_oid? {
+        var oid = git_oid()
+        return git_reference_name_to_id(&oid, pointer, reference) == 0 ? oid : nil
+    }
+
+    /// What `expression` names, in git's way of writing it (`HEAD^{tree}`, `<commit>:<path>`).
+    func find(_ expression: String) -> git_oid? {
+        var object: OpaquePointer?
+        guard git_revparse_single(&object, pointer, expression) == 0, let object else { return nil }
+        defer { git_object_free(object) }
+        return git_object_id(object)?.pointee
+    }
+
+    var headCommit: String? { resolve("HEAD")?.hex }
+
+    var currentBranch: String? {
+        var head: OpaquePointer?
+        guard git_repository_head(&head, pointer) == 0, let head else { return nil }
+        defer { git_reference_free(head) }
+        return git_reference_shorthand(head).map { String(cString: $0) }
+    }
+
+    /// True while a merge (or similar) is unfinished.
+    var isBusy: Bool { git_repository_state(pointer) != Int32(GIT_REPOSITORY_STATE_NONE.rawValue) }
+
+    /// Changed paths in the working tree compared with HEAD, untracked files included
+    /// (like `git status --porcelain --untracked-files=all`).
+    func changedPaths() throws -> [String] {
+        var options = git_status_options()
+        git_status_options_init(&options, UInt32(GIT_STATUS_OPTIONS_VERSION))
+        options.show = GIT_STATUS_SHOW_INDEX_AND_WORKDIR
+        options.flags = GIT_STATUS_OPT_INCLUDE_UNTRACKED.rawValue | GIT_STATUS_OPT_RECURSE_UNTRACKED_DIRS.rawValue
+            | GIT_STATUS_OPT_EXCLUDE_SUBMODULES.rawValue
+        var list: OpaquePointer?
+        try LibGit2.check(git_status_list_new(&list, pointer, &options), "status")
+        defer { git_status_list_free(list) }
+        var paths: [String] = []
+        for index in 0..<git_status_list_entrycount(list) {
+            guard let entry = git_status_byindex(list, index)?.pointee else { continue }
+            for delta in [entry.head_to_index, entry.index_to_workdir] {
+                guard let delta = delta?.pointee else { continue }
+                for path in [delta.old_file.path, delta.new_file.path] {
+                    if let path { paths.append(String(cString: path)) }
+                }
+            }
+        }
+        var seen = Set<String>()
+        return paths.filter { seen.insert($0).inserted }
+    }
+
+    /// The bytes of `path` in a version, or nil if it isn't there.
+    func contents(of path: String, at commit: String = "HEAD") -> Data? {
+        find("\(commit):\(path)").flatMap(blob)
+    }
+
+    /// The bytes of a stored file.
+    func blob(_ id: git_oid) -> Data? {
+        var id = id
+        var blob: OpaquePointer?
+        guard git_blob_lookup(&blob, pointer, &id) == 0, let blob else { return nil }
+        defer { git_blob_free(blob) }
+        let size = Int(git_blob_rawsize(blob))
+        guard size > 0, let bytes = git_blob_rawcontent(blob) else { return Data() }
+        return Data(bytes: bytes, count: size)
+    }
+
+    struct Commit: Identifiable {
+        let hash: String
+        let author: String
+        let email: String
+        let date: Date
+        let message: String
+        var id: String { hash }
+        var subject: String { String(message.prefix { $0 != "\n" }) }
+    }
+
+    func log(limit: Int = 20) throws -> [Commit] {
+        var walk: OpaquePointer?
+        try LibGit2.check(git_revwalk_new(&walk, pointer), "log")
+        defer { git_revwalk_free(walk) }
+        git_revwalk_sorting(walk, GIT_SORT_TOPOLOGICAL.rawValue | GIT_SORT_TIME.rawValue)
+        try LibGit2.check(git_revwalk_push_head(walk), "log")
+        var commits: [Commit] = []
+        var oid = git_oid()
+        while commits.count < limit, git_revwalk_next(&oid, walk) == 0 {
+            var commit: OpaquePointer?
+            guard git_commit_lookup(&commit, pointer, &oid) == 0 else { continue }
+            defer { git_commit_free(commit) }
+            commits.append(Self.read(commit, oid))
+        }
+        return commits
+    }
+
+    private static func read(_ commit: OpaquePointer?, _ oid: git_oid) -> Commit {
+        let author = git_commit_author(commit)?.pointee
+        return Commit(
+            hash: oid.hex,
+            author: author.flatMap { $0.name.map { String(cString: $0) } } ?? "",
+            email: author.flatMap { $0.email.map { String(cString: $0) } } ?? "",
+            date: Date(timeIntervalSince1970: TimeInterval(git_commit_time(commit))),
+            message: git_commit_message(commit).map { String(cString: $0) } ?? ""
+        )
+    }
+
+    /// The versions from `tip` (not those `hiding` has too) in which `path` changed and is there,
+    /// newest first: `git log <hiding>..<tip> -- <path>`, without following renames.
+    func log(of path: String, from tip: String, hiding: String? = nil, limit: Int = 60) throws -> [Commit] {
+        var walk: OpaquePointer?
+        try LibGit2.check(git_revwalk_new(&walk, pointer), "log")
+        defer { git_revwalk_free(walk) }
+        git_revwalk_sorting(walk, GIT_SORT_TOPOLOGICAL.rawValue | GIT_SORT_TIME.rawValue)
+        try LibGit2.check(git_revwalk_push_ref(walk, tip), "log")
+        if let hiding, resolve(hiding) != nil { try LibGit2.check(git_revwalk_hide_ref(walk, hiding), "log") }
+        var commits: [Commit] = []
+        var oid = git_oid()
+        var looked = 0
+        while commits.count < limit, looked < 20_000, git_revwalk_next(&oid, walk) == 0 {
+            looked += 1
+            var commit: OpaquePointer?
+            guard git_commit_lookup(&commit, pointer, &oid) == 0 else { continue }
+            defer { git_commit_free(commit) }
+            guard let file = Self.entry(path, in: commit) else { continue }
+            // Shown where the file differs from every parent (a merge that took one side's isn't).
+            var parents: [git_oid?] = []
+            for index in 0..<git_commit_parentcount(commit) {
+                var parent: OpaquePointer?
+                guard git_commit_parent(&parent, commit, index) == 0 else { continue }
+                parents.append(Self.entry(path, in: parent))
+                git_commit_free(parent)
+            }
+            if parents.contains(where: { $0?.hex == file.hex }) { continue }
+            commits.append(Self.read(commit, oid))
+        }
+        return commits
+    }
+
+    /// The stored file at `path` in a version.
+    private static func entry(_ path: String, in commit: OpaquePointer?) -> git_oid? {
+        var tree: OpaquePointer?
+        guard git_commit_tree(&tree, commit) == 0 else { return nil }
+        defer { git_tree_free(tree) }
+        var entry: OpaquePointer?
+        guard git_tree_entry_bypath(&entry, tree, path) == 0 else { return nil }
+        defer { git_tree_entry_free(entry) }
+        return git_tree_entry_id(entry)?.pointee
+    }
+
+    /// True if `ancestor` is `commit` or one of its ancestors.
+    func isAncestor(_ ancestor: git_oid, of commit: git_oid) -> Bool {
+        var ancestor = ancestor, commit = commit
+        return git_oid_equal(&ancestor, &commit) != 0 || git_graph_descendant_of(pointer, &commit, &ancestor) == 1
+    }
+
+    // MARK: Snapshots
+
+    /// The working tree as git would store it, built in an index of its own that is never
+    /// written: the Mac's `GIT_INDEX_FILE` + `read-tree HEAD` + `add --all` + `write-tree`. The
+    /// book's index, files and branches stay as they are (Crea spec §9.6).
+    func workingTree() throws -> git_oid {
+        let separate = try GitRepository.open(directory)  // its own index, read from disk
+        var index: OpaquePointer?
+        try LibGit2.check(git_repository_index(&index, separate.pointer), "snapshot")
+        defer { git_index_free(index) }
+        if var head = separate.find("HEAD^{tree}") {
+            var tree: OpaquePointer?
+            try LibGit2.check(git_tree_lookup(&tree, separate.pointer, &head), "snapshot")
+            defer { git_tree_free(tree) }
+            try LibGit2.check(git_index_read_tree(index, tree), "snapshot")
+        }
+        try LibGit2.check(git_index_add_all(index, nil, GIT_INDEX_ADD_DEFAULT.rawValue, nil, nil), "snapshot")
+        try LibGit2.check(git_index_update_all(index, nil, nil, nil), "snapshot")
+        var treeID = git_oid()
+        try LibGit2.check(git_index_write_tree(&treeID, index), "snapshot")
+        return treeID
+    }
+
+    /// A commit that no branch points to; `setReference` names it.
+    func commit(tree: git_oid, parent: git_oid, message: String, author: Author) throws -> git_oid {
+        try commit(tree: tree, parents: [parent], message: message, author: author, onto: nil)
+    }
+
+    /// Points `name` at `commit`, wherever it pointed before (`git update-ref`).
+    func setReference(_ name: String, to commit: git_oid) throws {
+        var commit = commit
+        var reference: OpaquePointer?
+        try LibGit2.check(git_reference_create(&reference, pointer, name, &commit, 1, nil), "update-ref")
+        git_reference_free(reference)
+    }
+
+    // MARK: Saving versions
+
+    /// Stages everything (`git add --all`) and commits. Returns the new commit's hash.
+    func commitAll(message: String, author: Author) throws -> String {
+        var index: OpaquePointer?
+        try LibGit2.check(git_repository_index(&index, pointer), "index")
+        defer { git_index_free(index) }
+        try LibGit2.check(git_index_add_all(index, nil, GIT_INDEX_ADD_DEFAULT.rawValue, nil, nil), "add")
+        try LibGit2.check(git_index_update_all(index, nil, nil, nil), "add")
+        try LibGit2.check(git_index_write(index), "add")
+        var treeID = git_oid()
+        try LibGit2.check(git_index_write_tree(&treeID, index), "write-tree")
+        return try commit(tree: treeID, parents: resolve("HEAD").map { [$0] } ?? [], message: message, author: author, onto: "HEAD").hex
+    }
+
+    /// Makes a commit; `reference` (if given) then points to it.
+    private func commit(tree treeID: git_oid, parents parentIDs: [git_oid], message: String, author: Author, onto reference: String?) throws -> git_oid {
+        var treeID = treeID
+        var tree: OpaquePointer?
+        try LibGit2.check(git_tree_lookup(&tree, pointer, &treeID), "commit")
+        defer { git_tree_free(tree) }
+        var parents: [OpaquePointer?] = []
+        defer { parents.forEach { git_commit_free($0) } }
+        for var id in parentIDs {
+            var parent: OpaquePointer?
+            try LibGit2.check(git_commit_lookup(&parent, pointer, &id), "commit")
+            parents.append(parent)
+        }
+        var signature: UnsafeMutablePointer<git_signature>?
+        try LibGit2.check(git_signature_now(&signature, author.name, author.email), "commit")
+        defer { git_signature_free(signature) }
+        var commitID = git_oid()
+        // No encoding header: UTF-8 is git's default, and the Mac's commits don't carry one either.
+        try LibGit2.check(git_commit_create(&commitID, pointer, reference, signature, signature, nil, message, tree, parents.count, &parents), "commit")
+        return commitID
+    }
+
+    // MARK: Server
+
+    /// Fetches the server's branches into `refs/remotes/origin/*` (and its milestones).
+    func fetch(context: RemoteContext) throws {
+        var remote: OpaquePointer?
+        try LibGit2.check(git_remote_lookup(&remote, pointer, Self.remoteName), "fetch")
+        defer { git_remote_free(remote) }
+        var options = git_fetch_options()
+        git_fetch_options_init(&options, UInt32(GIT_FETCH_OPTIONS_VERSION))
+        context.address = git_remote_url(remote).map { String(cString: $0) }
+        context.install(&options.callbacks)
+        options.prune = GIT_FETCH_PRUNE
+        let code = withStrArray(["+refs/heads/*:refs/remotes/\(Self.remoteName)/*", "refs/tags/*:refs/tags/*"]) {
+            git_remote_fetch(remote, $0, &options, "fetch")
+        }
+        try context.check(code, "fetch")
+    }
+
+    /// Versions `local` has that `upstream` hasn't, and the other way round.
+    func aheadBehind(_ local: String, _ upstream: String) -> (ahead: Int, behind: Int)? {
+        guard var ours = resolve(local), var theirs = resolve(upstream) else { return nil }
+        var ahead = 0, behind = 0
+        guard git_graph_ahead_behind(&ahead, &behind, pointer, &ours, &theirs) == 0 else { return nil }
+        return (ahead, behind)
+    }
+
+    /// Names the server (`origin`) of a book that has none yet.
+    func addServer(_ address: String) throws {
+        var remote: OpaquePointer?
+        try LibGit2.check(git_remote_create(&remote, pointer, Self.remoteName, address), "remote add")
+        git_remote_free(remote)
+    }
+
+    /// Forgets the server, and what was last seen there.
+    func removeServer() throws {
+        try LibGit2.check(git_remote_delete(pointer, Self.remoteName), "remote remove")
+    }
+
+    /// Makes the server's branch of the same name `branch`'s upstream, as `git push -u` does.
+    func trackServer(_ branch: String) throws {
+        var reference: OpaquePointer?
+        try LibGit2.check(git_branch_lookup(&reference, pointer, branch, GIT_BRANCH_LOCAL), "branch")
+        defer { git_reference_free(reference) }
+        try LibGit2.check(git_branch_set_upstream(reference, "\(Self.remoteName)/\(branch)"), "branch")
+    }
+
+    /// The names of the references matching `glob` (`refs/remotes/origin/*`).
+    func references(matching glob: String) -> [String] {
+        var iterator: OpaquePointer?
+        guard git_reference_iterator_glob_new(&iterator, pointer, glob) == 0 else { return [] }
+        defer { git_reference_iterator_free(iterator) }
+        var names: [String] = []
+        var name: UnsafePointer<CChar>?
+        while git_reference_next_name(&name, iterator) == 0, let name { names.append(String(cString: name)) }
+        return names.sorted()
+    }
+
+    /// The server's address this book came from.
+    var originAddress: String? {
+        var remote: OpaquePointer?
+        guard git_remote_lookup(&remote, pointer, Self.remoteName) == 0 else { return nil }
+        defer { git_remote_free(remote) }
+        return git_remote_url(remote).map { String(cString: $0) }
+    }
+
+    /// What only this device has: versions on no branch of the server (as of the last contact),
+    /// on any branch here, and changes in no version yet.
+    func unsentWork() throws -> (versions: Int, unsavedChanges: Bool) {
+        var walk: OpaquePointer?
+        try LibGit2.check(git_revwalk_new(&walk, pointer), "log")
+        defer { git_revwalk_free(walk) }
+        try LibGit2.check(git_revwalk_push_glob(walk, "refs/heads/*"), "log")
+        try LibGit2.check(git_revwalk_hide_glob(walk, "refs/remotes/\(Self.remoteName)/*"), "log")
+        var versions = 0
+        var oid = git_oid()
+        while git_revwalk_next(&oid, walk) == 0 { versions += 1 }
+        return (versions, try !changedPaths().isEmpty)
+    }
+
+    // MARK: Bringing in the server's versions
+
+    /// Moves the current branch to `commit`, a later version, and the book's files with it. The
+    /// files go first: should the app end in between, what's there is at worst saved again.
+    /// Unsaved changes are never overwritten (it fails then).
+    func moveForward(to commit: git_oid, note: String) throws {
+        var commit = commit
+        var target: OpaquePointer?
+        try LibGit2.check(git_object_lookup(&target, pointer, &commit, GIT_OBJECT_COMMIT), "checkout")
+        defer { git_object_free(target) }
+        var options = git_checkout_options()
+        git_checkout_options_init(&options, UInt32(GIT_CHECKOUT_OPTIONS_VERSION))
+        options.checkout_strategy = GIT_CHECKOUT_SAFE.rawValue
+        try LibGit2.check(git_checkout_tree(pointer, target, &options), "checkout")
+        var head: OpaquePointer?, moved: OpaquePointer?
+        try LibGit2.check(git_repository_head(&head, pointer), "checkout")
+        defer { git_reference_free(head) }
+        try LibGit2.check(git_reference_set_target(&moved, head, &commit, note), "checkout")
+        git_reference_free(moved)
+    }
+
+    func mergeBase(_ a: git_oid, _ b: git_oid) -> git_oid? {
+        var a = a, b = b, base = git_oid()
+        return git_merge_base(&base, pointer, &a, &b) == 0 ? base : nil
+    }
+
+    /// Merges two versions in memory.
+    func merge(_ ours: git_oid, _ theirs: git_oid) throws -> MergedFiles {
+        var ours = ours, theirs = theirs
+        var ourCommit: OpaquePointer?, theirCommit: OpaquePointer?
+        try LibGit2.check(git_commit_lookup(&ourCommit, pointer, &ours), "merge")
+        defer { git_commit_free(ourCommit) }
+        try LibGit2.check(git_commit_lookup(&theirCommit, pointer, &theirs), "merge")
+        defer { git_commit_free(theirCommit) }
+        var options = git_merge_options()
+        git_merge_options_init(&options, UInt32(GIT_MERGE_OPTIONS_VERSION))
+        var index: OpaquePointer?
+        try LibGit2.check(git_merge_commits(&index, pointer, ourCommit, theirCommit, &options), "merge")
+        return MergedFiles(index: index!, repository: self)
+    }
+
+    /// Line (= paragraph) based three-way merge of two texts, with git's markers where they
+    /// collide. `likeMergeFile`: as `git merge-file` does it, which counts as one collision what
+    /// has no word in between; otherwise as `git merge`.
+    static func mergeTexts(base: String, ours: String, theirs: String, likeMergeFile: Bool) throws -> (text: String, clean: Bool) {
+        func withInput<T>(_ text: String, _ body: (UnsafePointer<git_merge_file_input>) throws -> T) rethrows -> T {
+            try text.utf8CString.withUnsafeBufferPointer { buffer in
+                var input = git_merge_file_input()
+                git_merge_file_input_init(&input, UInt32(GIT_MERGE_FILE_INPUT_VERSION))
+                input.ptr = buffer.baseAddress
+                input.size = buffer.count - 1  // without the closing NUL
+                return try body(&input)
+            }
+        }
+        var options = git_merge_file_options()
+        git_merge_file_options_init(&options, UInt32(GIT_MERGE_FILE_OPTIONS_VERSION))
+        options.flags = likeMergeFile ? GIT_MERGE_FILE_SIMPLIFY_ALNUM.rawValue : 0
+        var result = git_merge_file_result()
+        defer { git_merge_file_result_free(&result) }
+        try withInput(base) { base in
+            try withInput(ours) { ours in
+                try withInput(theirs) { theirs in
+                    try LibGit2.check(git_merge_file(&result, base, ours, theirs, &options), "merge-file")
+                }
+            }
+        }
+        let bytes = result.ptr.map { UnsafeRawBufferPointer(start: $0, count: result.len) }
+        return (bytes.map { String(decoding: $0, as: UTF8.self) } ?? "", result.automergeable != 0)
+    }
+
+    /// Makes `files` the book's next version, with both versions as parents.
+    func commitMerge(_ files: MergedFiles, of ours: git_oid, and theirs: git_oid, message: String, author: Author) throws -> String {
+        var treeID = git_oid()
+        try LibGit2.check(git_index_write_tree_to(&treeID, files.index, pointer), "merge")
+        let commit = try self.commit(tree: treeID, parents: [ours, theirs], message: message, author: author, onto: nil)
+        try moveForward(to: commit, note: "Zadur: mit dem Server zusammengeführt")
+        return commit.hex
+    }
+
+    fileprivate func store(_ data: Data) throws -> git_oid {
+        var id = git_oid()
+        try data.withUnsafeBytes { try LibGit2.check(git_blob_create_from_buffer(&id, pointer, $0.baseAddress, $0.count), "merge") }
+        return id
+    }
+
+    /// Sends `refspecs`; refused references (e.g. not a fast-forward) are an error, refused
+    /// snapshots aren't.
+    func push(_ refspecs: [String], context: RemoteContext) throws {
+        var remote: OpaquePointer?
+        try LibGit2.check(git_remote_lookup(&remote, pointer, Self.remoteName), "push")
+        defer { git_remote_free(remote) }
+        var options = git_push_options()
+        git_push_options_init(&options, UInt32(GIT_PUSH_OPTIONS_VERSION))
+        context.address = (git_remote_pushurl(remote) ?? git_remote_url(remote)).map { String(cString: $0) }
+        context.install(&options.callbacks)
+        let code = withStrArray(refspecs) { git_remote_push(remote, $0, &options) }
+        try context.check(code, "push")
+        // A server that refuses snapshots keeps nothing from them; they stay on the device (as on the Mac).
+        let rejected = context.rejectedRefs.filter { !$0.hasPrefix("refs/crea/") }
+        if !rejected.isEmpty {
+            throw LibGit2Error(code: -1, operation: "push", message: "abgelehnt: " + rejected.joined(separator: ", "))
+        }
+    }
+}
+
+/// The files of a merge that is no version yet: an index in memory. The book's folder doesn't
+/// know of it until `GitRepository.commitMerge`.
+final class MergedFiles {
+    /// One version of a file.
+    struct Side {
+        let id: git_oid
+        let mode: UInt32
+    }
+
+    /// A file both versions changed in ways git can't bring together (nil: deleted, or not there yet).
+    struct Conflict {
+        let path: String
+        let base: Side?, ours: Side?, theirs: Side?
+    }
+
+    fileprivate let index: OpaquePointer
+    private let repository: GitRepository
+
+    fileprivate init(index: OpaquePointer, repository: GitRepository) {
+        self.index = index
+        self.repository = repository
+    }
+
+    deinit { git_index_free(index) }
+
+    func conflicts() throws -> [Conflict] {
+        var iterator: OpaquePointer?
+        try LibGit2.check(git_index_conflict_iterator_new(&iterator, index), "merge")
+        defer { git_index_conflict_iterator_free(iterator) }
+        var conflicts: [Conflict] = []
+        var base: UnsafePointer<git_index_entry>?, ours: UnsafePointer<git_index_entry>?, theirs: UnsafePointer<git_index_entry>?
+        func side(_ entry: UnsafePointer<git_index_entry>?) -> Side? { entry.map { Side(id: $0.pointee.id, mode: $0.pointee.mode) } }
+        while git_index_conflict_next(&base, &ours, &theirs, iterator) == 0 {
+            guard let path = (ours ?? theirs ?? base)?.pointee.path else { continue }
+            conflicts.append(Conflict(path: String(cString: path), base: side(base), ours: side(ours), theirs: side(theirs)))
+        }
+        return conflicts
+    }
+
+    func contents(_ path: String) -> Data? {
+        git_index_get_bypath(index, path, 0).flatMap { repository.blob($0.pointee.id) }
+    }
+
+    func contains(_ path: String) -> Bool { git_index_get_bypath(index, path, 0) != nil }
+
+    /// Settles a file (a conflict in it is over).
+    func put(_ side: Side, at path: String) throws {
+        try remove(path)
+        var entry = git_index_entry()
+        entry.id = side.id
+        entry.mode = side.mode
+        try path.withCString {
+            entry.path = $0
+            try LibGit2.check(git_index_add(index, &entry), "merge")
+        }
+    }
+
+    func put(_ data: Data, at path: String, mode: UInt32 = UInt32(GIT_FILEMODE_BLOB.rawValue)) throws {
+        try put(Side(id: repository.store(data), mode: mode), at: path)
+    }
+
+    func remove(_ path: String) throws {
+        for code in [git_index_conflict_remove(index, path), git_index_remove(index, path, 0)] where code != GIT_ENOTFOUND.rawValue {
+            try LibGit2.check(code, "merge")
+        }
+    }
+}

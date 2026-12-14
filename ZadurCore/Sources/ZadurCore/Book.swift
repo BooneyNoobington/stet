@@ -20,7 +20,7 @@ public enum BookError: Error, LocalizedError {
 /// replacing the whole package (which would copy the entire history on every save).
 public final class Book {
     public static let fileExtension = "crea"
-    public static let scenesFolder = "scenes"
+    public static let scenesFolder = SceneFile.folder
     public static let localFolder = ".local"
     /// What books ended in while Zadur was called Stet.
     public static let legacyFileExtension = "stet"
@@ -64,29 +64,20 @@ public final class Book {
         guard !fm.fileExists(atPath: url.path) else { throw BookError.alreadyExists(url) }
         try fm.createDirectory(at: url.appendingPathComponent(scenesFolder), withIntermediateDirectories: true)
 
-        let sceneID = ZadurID.make()
-        let chapter = Chapter(id: ZadurID.make(prefix: "c"), title: "Kapitel 1", sceneIDs: [sceneID])
-        let manifest = Manifest(
-            title: title,
-            authors: author.isEmpty ? [] : [author],
-            language: language,
-            year: Calendar.current.component(.year, from: Date()),
-            structure: [.chapter(chapter)]
-        )
-        try Data(manifest.yaml().utf8).write(to: url.appendingPathComponent(Manifest.fileName))
-        try Data(SceneFile(id: sceneID).serialized().utf8).write(to: sceneURL(sceneID, in: url))
+        let new = Manifest.newBook(title: title, author: author, language: language)
+        try Data(new.manifest.yaml().utf8).write(to: url.appendingPathComponent(Manifest.fileName))
+        try Data(new.scene.serialized().utf8).write(to: sceneURL(new.scene.id, in: url))
         try writeGitignore(in: url)
 
         let git = Git(directory: url, isRepositoryRoot: true)
         try await git.initRepository()
         let identity = await git.identityArguments(fallbackName: author.isEmpty ? "Zadur" : author)
-        _ = try await git.commitAll(message: "Neues Buch „\(title)“ angelegt\n\nCrea-Words: 0\n", identity: identity)
+        _ = try await git.commitAll(message: new.message, identity: identity)
         return try Book(url: url)
     }
 
     static func writeGitignore(in url: URL) throws {
-        try Data("# Per-device state (cursor, window, display settings)\n\(localFolder)/\n.DS_Store\n".utf8)
-            .write(to: url.appendingPathComponent(".gitignore"))
+        try Data(Manifest.gitignore.utf8).write(to: url.appendingPathComponent(".gitignore"))
     }
 
     // MARK: Scenes
@@ -148,22 +139,19 @@ public final class Book {
 
     /// Adds an empty scene to `chapterID`, after `afterSceneID` (or at the end).
     public func addScene(toChapter chapterID: String, after afterSceneID: String? = nil) throws -> SceneFile {
-        let scene = SceneFile(id: ZadurID.make(avoiding: manifest.allIDs.union(unplacedSceneIDs())))
+        let scene = SceneFile(id: manifest.newSceneID(avoiding: unplacedSceneIDs()))
         try writeScene(scene)
         if !FileManager.default.fileExists(atPath: sceneURL(scene.id).path) {
             try Data().write(to: sceneURL(scene.id))
         }
-        try updateManifest { manifest in
-            let index = manifest.chapter(withID: chapterID)?.sceneIDs.firstIndex { $0 == afterSceneID }.map { $0 + 1 }
-            manifest.moveScene(scene.id, toChapter: chapterID, at: index ?? .max)
-        }
+        try updateManifest { $0.insertScene(scene.id, inChapter: chapterID, after: afterSceneID) }
         return scene
     }
 
     public func addChapter(title: String, after afterChapterID: String?) throws -> Chapter {
-        let sceneID = ZadurID.make(avoiding: manifest.allIDs.union(unplacedSceneIDs()))
+        let sceneID = manifest.newSceneID(avoiding: unplacedSceneIDs())
         try Data().write(to: sceneURL(sceneID))
-        let chapter = Chapter(id: ZadurID.make(prefix: "c", avoiding: manifest.allIDs), title: title, sceneIDs: [sceneID])
+        let chapter = Chapter(id: manifest.newChapterID(), title: title, sceneIDs: [sceneID])
         try updateManifest { $0.insertChapter(chapter, after: afterChapterID) }
         return chapter
     }
@@ -274,7 +262,7 @@ extension Book {
 // MARK: - Safety-net snapshots
 
 extension Book {
-    public static func snapshotRef(device: String) -> String { "refs/crea/snapshots/\(device)" }
+    public static func snapshotRef(device: String) -> String { Snapshots.ref(device: device) }
     /// Where Stet 1.0 kept snapshots; `adoptCreaNames` moves them.
     static let legacySnapshotPrefix = "refs/stet/snapshots/"
 
@@ -338,7 +326,7 @@ extension Book {
         let identity = await git.identityArguments(fallbackName: manifest.authors.first ?? "Zadur", sign: false)
         let commit = try await git.run(
             identity + ["commit-tree", tree, "-p", parent, "-F", "-"],
-            input: Data("Schnappschuss\n\nCrea-Snapshot: \(device)\n".utf8)
+            input: Data(Snapshots.message(device: device).utf8)
         ).string.trimmingCharacters(in: .whitespacesAndNewlines)
         try await git.run(["update-ref", ref, commit])
         return commit
@@ -380,27 +368,15 @@ extension Book {
 
 // MARK: - Spelling word list
 
-extension Manifest {
-    /// Alphabetical, ignoring case and accents; no duplicates.
-    static func sortedWords(_ words: [String]) -> [String] {
-        var seen = Set<String>()
-        return words.filter { seen.insert($0).inserted }
-            .sorted { $0.compare($1, options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "de")) == .orderedAscending }
-    }
-}
-
 extension Book {
     /// Adds a word to the book's spelling word list (it travels with the book).
     public func allowWord(_ word: String) throws {
-        let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !(manifest.words ?? []).contains(trimmed) else { return }
-        try updateManifest { $0.words = Manifest.sortedWords(($0.words ?? []) + [trimmed]) }
+        var probe = manifest
+        guard probe.allowWord(word) else { return }
+        try updateManifest { $0.allowWord(word) }
     }
 
     public func disallowWord(_ word: String) throws {
-        try updateManifest { manifest in
-            let rest = (manifest.words ?? []).filter { $0 != word }
-            manifest.words = rest.isEmpty ? nil : rest
-        }
+        try updateManifest { $0.disallowWord(word) }
     }
 }

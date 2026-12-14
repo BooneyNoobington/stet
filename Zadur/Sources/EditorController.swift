@@ -220,6 +220,11 @@ final class EditorController: NSObject, ObservableObject {
         try await call("window.zadur.commentRange(a, b, c); return true", ["a": from, "b": to, "c": comment])
     }
 
+    /// In someone else's book new comments begin with "@Name: " (nil: without a name).
+    func setCommentAuthor(_ name: String?) async {
+        _ = try? await call("window.zadur.setCommentAuthor(n); return true", ["n": name ?? NSNull()])
+    }
+
     func setWikiTerms(_ terms: [[String: Any]]) async {
         _ = try? await call("window.zadur.setWikiTerms(t); return true", ["t": terms])
     }

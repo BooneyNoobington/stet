@@ -236,10 +236,18 @@ const toggleQuote: Command = (view) => {
   return true;
 };
 
+/** Whose new comments these are, if not the book's author's: they start with `@Name: `
+ *  (the form for comments from someone else). Set by Zadur mobile; the Mac leaves it empty. */
+let commentAuthor = "";
+export function setCommentAuthor(name: string | null): void {
+  commentAuthor = (name ?? "").replace(/[:\n]/g, " ").trim().slice(0, 40);
+}
+
 /** Insert a CriticMarkup comment; with a selection, the selection becomes the highlighted range. */
-function insertComment(prefix: string): Command {
+function insertComment(kind: "comment" | "todo"): Command {
   return (view) => {
     const { state } = view;
+    const prefix = kind === "todo" ? "TODO: " : commentAuthor ? `@${commentAuthor}: ` : "";
     const spec = state.changeByRange((range) => {
       if (range.empty) {
         const insert = `{>>${prefix}<<}`;
@@ -267,8 +275,8 @@ export const formatCommands: Record<FormatKind, Command> = {
   italic: toggleEmphasis("italic"),
   bold: toggleEmphasis("bold"),
   quote: toggleQuote,
-  comment: insertComment(""),
-  todo: insertComment("TODO: "),
+  comment: insertComment("comment"),
+  todo: insertComment("todo"),
 };
 
 /** Runs a format command (from the host's buttons and menus) and gives the editor the focus. */

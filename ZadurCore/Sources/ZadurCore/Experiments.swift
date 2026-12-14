@@ -86,19 +86,8 @@ extension Book {
         await git.currentBranch() ?? "main"
     }
 
-    /// A branch-name-safe slug that keeps umlauts and case: "Kapitel 3 aus Maras Sicht" → "Kapitel-3-aus-Maras-Sicht".
-    public static func slug(_ name: String) -> String {
-        let forbidden = CharacterSet(charactersIn: "~^:?*[]\\@{}/.\"'`!$&()<>|;,#%")
-            .union(.controlCharacters).union(.illegalCharacters)
-        let words = name.precomposedStringWithCanonicalMapping
-            .components(separatedBy: .whitespacesAndNewlines)
-            .map { String(String.UnicodeScalarView($0.unicodeScalars.filter { !forbidden.contains($0) })) }
-            .filter { !$0.isEmpty }
-        var slug = words.joined(separator: "-")
-        while slug.contains("--") { slug = slug.replacingOccurrences(of: "--", with: "-") }
-        slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        return slug.isEmpty ? "experiment" : slug
-    }
+    /// A branch-name-safe slug that keeps umlauts and case (see `Slug.make`).
+    public static func slug(_ name: String) -> String { Slug.make(name) }
 
     func uniqueRefName(prefix: String, slug: String, namespace: [String]) async -> String {
         var candidate = slug
