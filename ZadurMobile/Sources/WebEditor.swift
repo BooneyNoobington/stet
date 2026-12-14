@@ -234,11 +234,32 @@ final class WebEditor: NSObject {
     /// when the cursor is next to it.
     static let narrowWidth: CGFloat = 780
 
-    /// The text's size and the room for comments, from the editor's width.
-    func fit(width: CGFloat) {
+    /// The text's size and the room for comments, from the editor's width and the text size iOS
+    /// is set to (Settings › Display & Brightness › Text Size, `category`).
+    func fit(width: CGFloat, category: UIContentSizeCategory) {
         guard width > 0 else { return }
-        let narrow = width < Self.narrowWidth
-        let fontSize: Double = width < 500 ? 18 : 19
+        fitted = (width, category)
+        refit()
+    }
+
+    /// The writer's own factor on top of iOS's text size (the library's slider, the scene's
+    /// title menu): 1 is as iOS has it.
+    var textScale: Double = 1 {
+        didSet { if textScale != oldValue { refit() } }
+    }
+
+    /// The text's size in points: a little smaller on a phone, as large as iOS's own text has
+    /// grown (UIFontMetrics, as for body text), times the writer's factor.
+    static func fontSize(phone: Bool, category: UIContentSizeCategory, scale: Double) -> Double {
+        let base: CGFloat = phone ? 18 : 19
+        let system = UIFontMetrics(forTextStyle: .body).scaledValue(for: base, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+        return min(max((Double(system) * scale).rounded(), 12), 56)
+    }
+
+    private func refit() {
+        guard let fitted else { return }
+        let narrow = fitted.width < Self.narrowWidth
+        let fontSize = Self.fontSize(phone: fitted.width < 500, category: fitted.category, scale: textScale)
         guard (narrow, fontSize) != (lastFit.narrow, lastFit.fontSize) else { return }
         lastFit = (narrow, fontSize)
         Task {
@@ -246,7 +267,9 @@ final class WebEditor: NSObject {
                                 ["s": ["fontSize": fontSize], "narrow": narrow])
         }
     }
-    @ObservationIgnored private var lastFit: (narrow: Bool, fontSize: Double) = (false, 19)
+    @ObservationIgnored private var fitted: (width: CGFloat, category: UIContentSizeCategory)?
+    var fittedWidth: CGFloat { fitted?.width ?? 0 }
+    @ObservationIgnored private var lastFit: (narrow: Bool, fontSize: Double) = (false, 0)
 
     func format(_ format: Format) {
         Task { _ = try? await call("return window.zadur.format(kind)", ["kind": format.rawValue]) }

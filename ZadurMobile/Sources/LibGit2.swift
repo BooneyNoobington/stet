@@ -83,9 +83,15 @@ final class HostKeyStore {
     /// True if `fingerprint` is the one stored for `host`, or `host` is new (then it is stored).
     func trust(host: String, fingerprint: String) -> Bool {
         if let known = keys[host] { return known == fingerprint }
+        replace(host: host, fingerprint: fingerprint)
+        return true
+    }
+
+    /// Takes `fingerprint` as `host`'s key from now on: after the writer accepted a key that
+    /// changed on purpose, say because the server was set up anew (`HostKeyChanged`).
+    func replace(host: String, fingerprint: String) {
         keys[host] = fingerprint
         try? JSONEncoder().encode(keys).write(to: url, options: .atomic)
-        return true
     }
 
     /// How `host` is stored, for a connection to `address` (`ssh://git@host:2222/…`,
@@ -109,6 +115,8 @@ final class RemoteContext {
     /// The host whose TLS certificate this device doesn't trust.
     private(set) var untrustedHost: String?
     private(set) var failure: String?
+    /// The server's SSH key isn't the one this device met before.
+    private(set) var changedHostKey: HostKeyChanged?
     private(set) var rejectedRefs: [String] = []
     private(set) var hostKeyFingerprint: String?
     private(set) var receivedObjects = 0
@@ -192,7 +200,7 @@ final class RemoteContext {
         guard let hostKeys else { return valid ? 0 : GIT_PASSTHROUGH.rawValue }
         let server = HostKeyStore.name(of: host, at: address)
         if hostKeys.trust(host: server, fingerprint: fingerprint) { return 0 }
-        failure = "Der Schlüssel des Servers \(server) hat sich geändert (\(fingerprint))."
+        changedHostKey = HostKeyChanged(server: server, known: hostKeys.keys[server] ?? "", offered: fingerprint)
         return GIT_ECERTIFICATE.rawValue
     }
 
@@ -202,6 +210,7 @@ final class RemoteContext {
             throw LoginError(problem: loginProblem, server: address.flatMap(ServerLogins.server(of:))?.name ?? "Der Server")
         }
         if let untrustedHost { throw UntrustedCertificate(host: untrustedHost) }
+        if let changedHostKey { throw changedHostKey }
         let last = git_error_last().flatMap { $0.pointee.message.map { String(cString: $0) } } ?? ""
         let server = address.flatMap(ServerLogins.server(of:))?.name ?? "Der Server"
         if last.contains("status code: 403") { throw ServerRefusal.forbidden(server: server) }

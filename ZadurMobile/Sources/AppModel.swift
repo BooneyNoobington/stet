@@ -180,6 +180,27 @@ final class AppModel {
             scheduleSpellCheck(after: .zero)
         }
     }
+    /// The writer's own factor on iOS's text size, for the book's text (`WebEditor.textScale`):
+    /// tenths from 80 % to 200 %, 1 being as iOS has it.
+    var textScale = AppModel.storedTextScale {
+        didSet {
+            UserDefaults.standard.set(textScale, forKey: "textScale")
+            madeEditor?.textScale = textScale
+        }
+    }
+    static let textScales: ClosedRange<Double> = 0.8...2.0
+    private static var storedTextScale: Double {
+        guard let stored = UserDefaults.standard.object(forKey: "textScale") as? Double else { return 1 }
+        return min(max(stored, textScales.lowerBound), textScales.upperBound)
+    }
+
+    private func textScale(movedBy steps: Int) -> Double { ((textScale * 10).rounded() + Double(steps)) / 10 }
+    func canChangeTextScale(by steps: Int) -> Bool { Self.textScales.contains(textScale(movedBy: steps)) }
+    func changeTextScale(by steps: Int) {
+        guard canChangeTextScale(by: steps) else { return }
+        textScale = textScale(movedBy: steps)
+    }
+
     @ObservationIgnored private var writing: Task<Void, Never>?
     @ObservationIgnored private static let queue = DispatchQueue(label: "zadur.git", qos: .userInitiated)
 
@@ -331,6 +352,26 @@ final class AppModel {
             status = error.localizedDescription
             isProblem = true
             record("\(label) fehlgeschlagen: \(error.localizedDescription)")
+            if let changed = error as? HostKeyChanged { changedHostKey = changed }
+        }
+    }
+
+    // MARK: A server's key that changed
+
+    /// Asked about in a dialog (`HostKeyAlert`): take the new key, or not.
+    var changedHostKey: HostKeyChanged?
+
+    /// The writer takes the server's new key: stored for that server from now on, then the
+    /// sync runs again. In the server sheet, the writer taps its button again.
+    func acceptChangedHostKey(_ changed: HostKeyChanged) async {
+        HostKeyStore(url: Self.hostKeysURL).replace(host: changed.server, fingerprint: changed.offered)
+        record("Neuer Schlüssel für \(changed.server) angenommen: \(changed.offered) (bisher \(changed.known))")
+        changedHostKey = nil
+        isProblem = false
+        switch serverTask {
+        case .load?: status = "Neuer Schlüssel gespeichert. Tippe noch einmal auf „Laden“."
+        case .connect?: status = "Neuer Schlüssel gespeichert. Tippe noch einmal auf „Verbinden und senden“."
+        case nil: await sync()
         }
     }
 
@@ -703,6 +744,7 @@ final class AppModel {
     var editor: WebEditor {
         if let madeEditor { return madeEditor }
         let editor = WebEditor()
+        editor.textScale = textScale
         editor.onChange = { [weak self] in self?.editorChanged() }
         editor.onWords = { [weak self] in self?.editorCounted($0) }
         editor.onOpenWiki = { [weak self] in self?.openWiki($0) }

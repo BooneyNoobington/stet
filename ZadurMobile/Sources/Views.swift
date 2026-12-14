@@ -40,6 +40,28 @@ struct RootView: View {
 
 // MARK: - Library: the books on this device; start one, or get one from a server
 
+/// Asks whether to take a server's new SSH key (`AppModel.changedHostKey`). On the view that
+/// is in front: the library or the book, or the server or login sheet over them (`active`).
+struct HostKeyAlert: ViewModifier {
+    @Environment(AppModel.self) private var model
+    var active = true
+
+    func body(content: Content) -> some View {
+        content.alert("Anderer Schlüssel beim Server",
+                      isPresented: Binding(get: { active && model.changedHostKey != nil }, set: { if !$0 { model.changedHostKey = nil } }),
+                      presenting: model.changedHostKey) { changed in
+            Button("Neuen Schlüssel annehmen", role: .destructive) { Task { await model.acceptChangedHostKey(changed) } }
+            Button("Abbrechen", role: .cancel) {}
+        } message: { changed in
+            Text(changed.explanation)
+        }
+    }
+}
+
+extension View {
+    func hostKeyAlert(active: Bool = true) -> some View { modifier(HostKeyAlert(active: active)) }
+}
+
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
     @State private var showsNewBook = false
@@ -102,11 +124,14 @@ struct LibraryView: View {
                 Text("Mit den Wörterbüchern von iOS, in der Sprache des Buchs. Namen aus dem Wiki gelten als richtig, ebenso Wörter, die du für ein Buch erlaubst. Die reisen mit dem Buch und gelten auch auf dem Mac.")
             }
 
+            TextSizeSection()
+
             AboutSection()
 
             LogSection()
         }
         .navigationTitle("Zadur")
+        .hostKeyAlert(active: model.serverTask == nil)
         .sheet(isPresented: $showsNewBook) { NewBookSheet() }
         .sheet(item: $model.serverTask) { ServerSheet(task: $0) }
         .alert("Buch von diesem Gerät löschen?", isPresented: Binding(get: { model.deletion != nil }, set: { if !$0 { model.deletion = nil } }),
@@ -242,6 +267,7 @@ struct ServerSheet: View {
             }
             .interactiveDismissDisabled(model.busy)
             .onAppear { model.fillLogin() }
+            .hostKeyAlert()
         }
     }
 }
@@ -376,6 +402,42 @@ struct StatusRow: View {
 
 /// The icon kit's two designs (Zadur-Icon-Kit): the z with a period, which is the app's icon,
 /// or the plain z. iOS keeps the choice and says so itself when it changes.
+/// How large the book's text is: iOS's own text size, made larger or smaller for Zadur.
+struct TextSizeSection: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        @Bindable var model = model
+        let percent = Int((model.textScale * 100).rounded())
+        let size = WebEditor.fontSize(phone: UIDevice.current.userInterfaceIdiom == .phone,
+                                      category: UIContentSizeCategory(dynamicTypeSize), scale: model.textScale)
+        Section {
+            HStack(spacing: 12) {
+                Image(systemName: "textformat.size.smaller").accessibilityHidden(true)
+                Slider(value: $model.textScale, in: AppModel.textScales, step: 0.1) {
+                    Text("Textgröße im Buch")
+                }
+                .accessibilityValue(percent == 100 ? "wie iOS" : "\(percent) Prozent")
+                Image(systemName: "textformat.size.larger").accessibilityHidden(true)
+            }
+            // Serif, as the editor writes.
+            Text("Es war einmal ein Buch.")
+                .font(.system(size: size, design: .serif))
+                .lineLimit(1)
+                .minimumScaleFactor(0.4)
+                .accessibilityHidden(true)
+            if percent != 100 {
+                Button("Wie iOS (statt \(percent) %)") { model.textScale = 1 }
+            }
+        } header: {
+            Text("Textgröße im Buch")
+        } footer: {
+            Text("Folgt der Textgröße von iOS (Einstellungen › Anzeige & Helligkeit › Textgröße). Hier machst du den Text im Buch zusätzlich größer oder kleiner, beim Schreiben auch über den Titel der Szene.")
+        }
+    }
+}
+
 struct LogSection: View {
     @Environment(AppModel.self) private var model
 
@@ -545,6 +607,8 @@ struct BookView: View {
         .sheet(isPresented: $asksForAuthor) { AuthorSheet() }
         .sheet(item: $model.serverTask) { ServerSheet(task: $0) }
         .sheet(item: $model.loginRequest) { LoginSheet(request: $0) }
+        // A changed key comes from SSH, which never asks for a login.
+        .hostKeyAlert(active: model.serverTask == nil && model.loginRequest == nil)
         .fullScreenCover(isPresented: Binding(get: { model.openMerge != nil }, set: { _ in })) { MergeView() }
         .sheet(isPresented: $showsVersions) { VersionsSheet { showsVersions = false } }
         .sheet(isPresented: $model.showsWiki) { WikiSheet() }
@@ -609,6 +673,7 @@ struct BookView: View {
 /// moment after typing stops (versions are made by "Version sichern" or "Abgleichen").
 struct SceneEditor: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let sceneID: String
     @State private var title = ""
     @State private var keyboardShown = false
@@ -616,12 +681,21 @@ struct SceneEditor: View {
     var body: some View {
         EditorHost(editor: model.editor, editable: !model.changingFiles)
             .ignoresSafeArea(.container, edges: .bottom)
-            .onGeometryChange(for: CGFloat.self, of: \.size.width) { model.editor.fit(width: $0) }
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { model.editor.fit(width: $0, category: UIContentSizeCategory(dynamicTypeSize)) }
+            .onChange(of: dynamicTypeSize) { _, size in model.editor.fit(width: model.editor.fittedWidth, category: UIContentSizeCategory(size)) }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarTitleMenu {
                 Button("Details …", systemImage: "info.circle") { Task { await model.showDetails(scene: sceneID) } }
                 Button("Szene umbenennen …", systemImage: "pencil") { model.startRenamingScene(sceneID) }
+                Section("Textgröße") {
+                    ControlGroup {
+                        Button("Kleiner", systemImage: "textformat.size.smaller") { model.changeTextScale(by: -1) }
+                            .disabled(!model.canChangeTextScale(by: -1))
+                        Button("Größer", systemImage: "textformat.size.larger") { model.changeTextScale(by: 1) }
+                            .disabled(!model.canChangeTextScale(by: 1))
+                    }
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if keyboardShown { FormatBar(editor: model.editor) }

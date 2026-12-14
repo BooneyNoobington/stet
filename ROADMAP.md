@@ -7,7 +7,7 @@ As of 2026-12-14.
 ## Where things stand
 
 - **Mac:** Zadur 1.1.0 is released. Versions and snapshots, experiments and milestones, comments and feedback, the wiki and scene facts, export, backups, server sync, signing and timestamps, statistics and the timeline are built. *Sichern unter* came after 1.1.0.
-- **Mobile:** works, but isn't released. It runs in the simulator and on one real iPhone. A book starts on the device or comes from a git server, over SSH with a key or over HTTPS with a name and token. You write in the Mac's editor. Versions, snapshots and a scene's history, scenes and chapters with their details (status, summary, facts), the wiki, comments and the spelling check all work. It's prepared for TestFlight. Syncing merges by the Mac's rules and asks where both sides changed the same passage. The Crea format, the merge rules, the wiki and the comments are the Mac's own code.
+- **Mobile:** works, but isn't released. It runs in the simulator and on one real iPhone. A book starts on the device or comes from a git server, over SSH with a key or over HTTPS with a name and token. You write in the Mac's editor, at the text size iOS is set to, larger or smaller if you like. Versions, snapshots and a scene's history, scenes and chapters with their details (status, summary, facts), the wiki, comments and the spelling check all work. It's prepared for TestFlight. Syncing merges by the Mac's rules and asks where both sides changed the same passage. The Crea format, the merge rules, the wiki and the comments are the Mac's own code.
 
 ## Now
 
@@ -21,9 +21,8 @@ As of 2026-12-14.
 - **Release 1.2:** *Sichern unter*, the two merge fixes, readers' names on their comments, and the mark for one's own book.
 
 **Mobile**
-- **What writers miss first:** find in the book, the text size, and the list of every unknown word in the book (the Mac's *Rechtschreibung prüfen …*).
-- **Forget a server's key** when it changed on purpose, for example after a server was reinstalled. Today only deleting the app helps.
-- **TestFlight:** the app has what Apple requires, and `scripts/upload-testflight.sh` uploads ([docs/testflight.md](docs/testflight.md)). Left: the app's record in App Store Connect, the encryption answer and a privacy policy page. Then a first build for yourself; the writers' club after the key and text size above.
+- **What writers miss first:** find in the book, and the list of every unknown word in the book (the Mac's *Rechtschreibung prüfen …*).
+- **TestFlight:** the app has what Apple requires, and `scripts/upload-testflight.sh` uploads ([docs/testflight.md](docs/testflight.md)). The app's record and the support address are set. Left: the encryption answer, then a first build for yourself; then the privacy address and an external group for the writers' club.
 
 ## Next
 
