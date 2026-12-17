@@ -15,8 +15,27 @@ struct LocalBook: Identifiable, Hashable {
     let url: URL
     /// False while the book is only on this device.
     let hasServer: Bool
+    /// From the manifest; the folder's name if that can't be read.
+    var title: String
+    var authors: [String] = []
+    var coverURL: URL?
+    /// The cover file's date, so the shelf notices a new cover with the same name.
+    var coverDate: Date?
     var id: URL { url }
     var name: String { url.deletingPathExtension().lastPathComponent }
+
+    /// Reads what the shelf shows from the book's manifest.
+    init(url: URL) {
+        self.url = url
+        hasServer = (try? GitRepository.open(url))?.originAddress != nil
+        let manifest = (try? Data(contentsOf: url.appendingPathComponent(Manifest.fileName)))
+            .flatMap { try? Manifest.parse(String(decoding: $0, as: UTF8.self)) }
+        let name = url.deletingPathExtension().lastPathComponent
+        title = manifest.map(\.title).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? name
+        authors = manifest?.authors.filter { !$0.isEmpty } ?? []
+        coverURL = manifest.flatMap { CoverFile.url(in: url, manifest: $0) }
+        coverDate = coverURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
+    }
 }
 
 /// What the server sheet is for.
@@ -250,8 +269,51 @@ final class AppModel {
     func refreshLocalBooks() {
         localBooks = ((try? FileManager.default.contentsOfDirectory(at: Self.booksFolder, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "crea" }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            .map { LocalBook(url: $0, hasServer: (try? GitRepository.open($0))?.originAddress != nil) }
+            .map { LocalBook(url: $0) }
+            .sorted {
+                // By title; two books may have the same one, then by folder.
+                let order = $0.title.localizedStandardCompare($1.title)
+                return order == .orderedSame ? $0.name.localizedStandardCompare($1.name) == .orderedAscending : order == .orderedAscending
+            }
+    }
+
+    // MARK: Covers
+
+    /// Makes `image` (a file from Photos or Files) the cover of `book`, which isn't open, as the
+    /// Mac does: `assets/cover.jpg` or `.png`, other formats as JPEG. Saved with the book's next
+    /// version, like any change.
+    func setCover(of book: LocalBook, from image: URL) async {
+        await perform("Titelbild") {
+            try await background {
+                let manifest = try Self.manifest(of: book.url)
+                let path = try CoverFile.write(image, into: book.url, replacing: CoverFile.url(in: book.url, manifest: manifest))
+                try Self.updateManifest(of: book.url) { $0.cover = path }
+            }
+            refreshLocalBooks()
+        }
+    }
+
+    func removeCover(of book: LocalBook) async {
+        await perform("Titelbild") {
+            try await background {
+                if let old = CoverFile.url(in: book.url, manifest: try Self.manifest(of: book.url)) {
+                    try FileManager.default.removeItem(at: old)
+                }
+                try Self.updateManifest(of: book.url) { $0.cover = nil }
+            }
+            refreshLocalBooks()
+        }
+    }
+
+    nonisolated private static func manifest(of book: URL) throws -> Manifest {
+        try Manifest.parse(String(decoding: try Data(contentsOf: book.appendingPathComponent(Manifest.fileName)), as: UTF8.self))
+    }
+
+    /// As `MobileBook.updateManifest`, for a book that isn't open.
+    nonisolated private static func updateManifest(of book: URL, _ change: (inout Manifest) -> Void) throws {
+        var manifest = try manifest(of: book)
+        change(&manifest)
+        try Data(manifest.yaml().utf8).write(to: book.appendingPathComponent(Manifest.fileName), options: .atomic)
     }
 
     /// The folder name for a book titled `title` (no slashes, no hidden files).

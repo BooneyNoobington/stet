@@ -1,9 +1,9 @@
 import "./editor.css";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { syntaxHighlighting } from "@codemirror/language";
 import { EditorState, type Extension, Transaction } from "@codemirror/state";
-import { EditorView, highlightActiveLine, keymap, type ViewUpdate } from "@codemirror/view";
+import { EditorView, highlightActiveLine, keymap, runScopeHandlers, type ViewUpdate } from "@codemirror/view";
 import type { HostMessage, ZadurEditorAPI, StressTestResult } from "./api";
 import { type FormatState, formatState, runFormat, setCommentAuthor, zadurKeymap } from "./commands";
 import { commentRail, criticDecorations, criticField } from "./critic";
@@ -332,6 +332,12 @@ const api: ZadurEditorAPI = {
   getSettings: () => settings,
   stats: () => lastStats,
   focus: () => view.focus(),
+  enter(shift) {
+    // As if the key had reached the editor: the same bindings as typing Enter on the Mac.
+    const event = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, shiftKey: shift });
+    if (!runScopeHandlers(view, event, "editor")) insertNewlineAndIndent(view);
+    view.focus();
+  },
   loadStressTest(targetWords = 15_000): StressTestResult | null {
     const paragraphs = view.state.doc
       .toString()

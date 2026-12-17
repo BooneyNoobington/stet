@@ -223,6 +223,8 @@ targets:
         group: ZadurMobile/ZadurCore
       - path: ZadurCore/Sources/ZadurCore/SpellingRules.swift
         group: ZadurMobile/ZadurCore
+      - path: ZadurCore/Sources/ZadurCore/CoverFile.swift
+        group: ZadurMobile/ZadurCore
       # From the icon kit: the plain z (ZadurPlain). The Mac has the z with the period (AppIcon),
       # a small sign that the two apps aren't quite the same.
       - path: Zadur-Icon-Kit/ZadurIcons.xcassets
