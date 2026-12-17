@@ -6,7 +6,7 @@ As of 2026-12-14.
 
 ## Where things stand
 
-- **Mac:** Zadur 1.1.0 is released. Versions and snapshots, experiments and milestones, comments and feedback, the wiki and scene facts, export, backups, server sync, signing and timestamps, statistics and the timeline are built. *Sichern unter* came after 1.1.0.
+- **Mac:** Zadur 1.1.0 is released. Versions and snapshots, experiments and milestones, comments and feedback, the wiki and scene facts, export, backups, server sync, signing and timestamps, statistics and the timeline are built. *Sichern unter* came after 1.1.0, and so did the start screen's shelf of covers, shared with Zadur mobile.
 - **Mobile:** works, but isn't released. It runs in the simulator, on one real iPhone and, through TestFlight, on an iPad. A book starts on the device or comes from a git server, over SSH with a key or over HTTPS with a name and token. You write in the Mac's editor, at the text size iOS is set to, larger or smaller if you like. The library shows the books as covers on a shelf, with a drawn title page where a book has no cover. Versions, snapshots and a scene's history, scenes and chapters with their details (status, summary, facts), the wiki, comments and the spelling check all work. It's prepared for TestFlight. Syncing merges by the Mac's rules and asks where both sides changed the same passage. The Crea format, the merge rules, the wiki and the comments are the Mac's own code.
 
 ## Now

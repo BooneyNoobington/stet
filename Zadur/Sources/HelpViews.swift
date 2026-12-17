@@ -113,6 +113,8 @@ enum HelpContent {
         HelpTopic(id: "start", title: "Erste Schritte", symbol: "book", text: """
         **Ein Buch anlegen:** Ablage ▸ Neues Buch (⇧⌘N). Ein Buch ist eine einzige Datei mit der Endung .crea – im Finder sieht es aus wie ein Dokument. Lege es am besten in einen Ordner, den kein Sync-Dienst (iCloud Drive, Nextcloud, Dropbox) verwaltet; für mehrere Macs gibt es den Server-Abgleich.
 
+        **Das Bücherregal:** Ohne offenes Buch zeigt Zadur die zuletzt geöffneten Bücher auf einem Regal, mit Titelbild oder einer gezeichneten Titelseite. Ein Klick öffnet ein Buch. Per Rechtsklick zeigst du es im Finder, wählst ein Titelbild oder nimmst es aus der Liste (das Buch selbst bleibt, wo es ist); ein Bild, das du auf ein Buch ziehst, wird sein Titelbild.
+
         **Ein bestehendes Projekt übernehmen:** Ablage ▸ Ordner importieren. Zadur übernimmt Markdown-Szenen samt ihrer Git-Historie; der Originalordner bleibt unverändert.
 
         **Kapitel und Szenen:** Links in der Seitenleiste. Neue Szene: ⌘N, neues Kapitel: ⌥⌘N. Über das Kontextmenü verschiebst, benennst und löschst du; Szenen lassen sich auch ziehen. Teile sind optional.
@@ -121,7 +123,7 @@ enum HelpContent {
 
         **Suchen:** ⌘F sucht im ganzen Buch, Groß- und Kleinschreibung egal. Zeilenschalter oder ⌘G springt zum nächsten Treffer, auch in die nächste Szene; Esc schließt die Suche. Mit dem Häkchen **Ersetzen** zählt Groß- und Kleinschreibung: „Ersetzen“ nimmt sich den markierten Treffer vor (⌘Z macht es rückgängig), „Alle ersetzen“ das ganze Buch – vorher sichert Zadur einen Schnappschuss.
 
-        **Titelbild:** Rechts unter Details ▸ Buch ▸ Titelbild ein Bild wählen oder darauf ziehen, am besten im Hochformat. Es wird die erste Seite des PDF-Buchs, das Cover des E-Books und das Symbol des Buchs im Finder.
+        **Titelbild:** Rechts unter Details ▸ Buch ▸ Titelbild ein Bild wählen oder darauf ziehen, am besten im Hochformat, oder auf dem Bücherregal per Rechtsklick. Es wird die erste Seite des PDF-Buchs, das Cover des E-Books und das Symbol des Buchs im Finder.
 
         **Zum Ausprobieren:** Hilfe ▸ Beispielbuch öffnen.
         """),

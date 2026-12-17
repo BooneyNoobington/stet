@@ -18,7 +18,10 @@ final class AppModel: ObservableObject {
 
     let editor = EditorController()
     @Published private(set) var session: BookSession?
+    /// The books on the start screen's shelf, most recently opened first.
     @Published private(set) var recentBooks: [URL] = []
+    /// Raised when a book on the shelf gets another cover, so the shelf reads it again.
+    @Published private(set) var shelfRevision = 0
     @Published var busyMessage: String?
     @Published var errorMessage: String? {
         didSet { if let errorMessage { DiagnosticsLog.record(errorMessage) } }
@@ -88,7 +91,7 @@ final class AppModel: ObservableObject {
         guard !SelfTest.isRunning else { return }
         recentBooks.removeAll { $0.standardizedFileURL == url.standardizedFileURL }
         recentBooks.insert(url, at: 0)
-        recentBooks = Array(recentBooks.prefix(8))
+        recentBooks = Array(recentBooks.prefix(Self.shelfSize))
         UserDefaults.standard.set(recentBooks.map(\.path), forKey: Self.recentKey)
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
     }
@@ -97,6 +100,43 @@ final class AppModel: ObservableObject {
         recentBooks.removeAll { $0.standardizedFileURL == url.standardizedFileURL }
         guard !SelfTest.isRunning else { return }
         UserDefaults.standard.set(recentBooks.map(\.path), forKey: Self.recentKey)
+    }
+
+    // MARK: The shelf on the start screen
+
+    /// How many recently opened books stand on the shelf: two full shelves in a normal window.
+    static let shelfSize = 12
+
+    /// "Aus der Liste entfernen": the book leaves the shelf and stays where it is.
+    func removeFromShelf(_ url: URL) { forget(url) }
+
+    func showCoverPanel(forBookAt url: URL, title: String) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.message = "Ein Bild als Titelbild für „\(title)“"
+        panel.prompt = "Als Titelbild"
+        guard panel.runModal() == .OK, let image = panel.url else { return }
+        setCover(ofBookAt: url, from: image)
+    }
+
+    /// A cover for a book that isn't open, chosen or dropped on the shelf. It goes into the
+    /// book's next version, like one set in the inspector.
+    func setCover(ofBookAt url: URL, from image: URL) {
+        do {
+            try Book(url: url).setCover(from: image)
+            shelfRevision += 1
+        } catch {
+            errorMessage = "Das Bild ließ sich nicht als Titelbild verwenden: \(error.localizedDescription)"
+        }
+    }
+
+    func removeCover(ofBookAt url: URL) {
+        do {
+            try Book(url: url).removeCover()
+            shelfRevision += 1
+        } catch {
+            errorMessage = "Das Titelbild ließ sich nicht entfernen: \(error.localizedDescription)"
+        }
     }
 
     func showOpenPanel() {

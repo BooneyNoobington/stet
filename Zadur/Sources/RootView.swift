@@ -47,61 +47,7 @@ private struct IdentifiedReport: Identifiable {
     var id: String { report.title }
 }
 
-struct WelcomeView: View {
-    @ObservedObject var model: AppModel
-
-    var body: some View {
-        VStack(spacing: 28) {
-            VStack(spacing: 6) {
-                Text("Zadur")
-                    .font(.system(size: 54, weight: .regular, design: .serif))
-                Text(AppModel.tagline)
-                    .font(.system(.title3, design: .serif).italic())
-                    .foregroundStyle(.secondary)
-            }
-            HStack(spacing: 12) {
-                Button("Neues Buch …") { model.showNewBookPanel() }
-                Button("Buch öffnen …") { model.showOpenPanel() }
-                Button("Ordner importieren …") { model.showImportPanel() }
-                Button("Vom Server holen …") { model.showCloneSheet = true }
-            }
-            .controlSize(.large)
-            HStack(spacing: 16) {
-                Button("Beispielbuch ansehen") { Task { await model.openSampleBook() } }
-                Button("Einführung") { model.showWelcome = true }
-                Button("Hilfe") { model.openWindowAction?(id: "help") }
-            }
-            .buttonStyle(.link)
-
-            if !model.recentBooks.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Zuletzt geöffnet").font(.caption).foregroundStyle(.secondary)
-                    ForEach(model.recentBooks, id: \.self) { url in
-                        Button {
-                            Task { await model.open(url) }
-                        } label: {
-                            HStack {
-                                Image(systemName: "book.closed")
-                                Text(url.deletingPathExtension().lastPathComponent)
-                                Spacer()
-                                Text(url.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
-                                    .truncationMode(.head)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.vertical, 4)
-                    }
-                }
-                .frame(width: 460)
-            }
-        }
-        .padding(48)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
+// The start screen (WelcomeView) is in WelcomeView.swift.
 
 struct ImportReportView: View {
     let report: Importer.Report

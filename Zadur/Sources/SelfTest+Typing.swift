@@ -171,6 +171,9 @@ extension SelfTest {
         let savedAs = await saveAsChecks(work: work)
         report.merge(savedAs.report) { _, new in new }
         failures += savedAs.failures
+        let shelved = await shelfChecks(work: work)
+        report.merge(shelved.report) { _, new in new }
+        failures += shelved.failures
         finish(report, failures: failures)
     }
 
