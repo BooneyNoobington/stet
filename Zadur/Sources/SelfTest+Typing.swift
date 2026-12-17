@@ -177,6 +177,9 @@ extension SelfTest {
         let shelved = await shelfChecks(work: work)
         report.merge(shelved.report) { _, new in new }
         failures += shelved.failures
+        let counted = await statsChecks(work: work)
+        report.merge(counted.report) { _, new in new }
+        failures += counted.failures
         finish(report, failures: failures)
     }
 

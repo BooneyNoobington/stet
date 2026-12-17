@@ -20,6 +20,8 @@
 
 **Update (2026-12-14):** prepared for TestFlight: Apple's privacy manifest, *Über Zadur* with the version and the licences, and `scripts/upload-testflight.sh`. What's left happens in App Store Connect, see [docs/testflight.md](testflight.md).
 
+**Update (2026-12-17, later):** statistics and the timeline, the Mac's own views: words per day and week, the series, the book's growth, chapters, a daily and a book goal; the story's time scene by scene, flashbacks marked, a tap opens the scene. See [Statistics and the timeline](#statistics-and-the-timeline).
+
 **Update (2026-12-17):** HTTPS only, no SSH. libgit2 is built without libssh2 and Mbed TLS, so the app's only encryption is Apple's. An App Store release then needs no export documents, in France too (see [testflight.md](testflight.md#encryption)). A book that came over SSH asks for its HTTPS address at the next *Abgleichen*; touching and holding *Abgleichen* changes a book's server address at any time. The device's SSH key is removed from its keychain. See [Name and token (HTTPS)](#name-and-token-https).
 
 This is a spike, not a product: no experiments, feedback inbox or signing yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
@@ -125,10 +127,20 @@ Since 2026-12-17 this is the only way to a server besides `http://` and `git://`
 A book that is only on the device has no copy anywhere else, and its writer may never tap *Version sichern*. So the device keeps **snapshots** of what isn't in a version yet, as the Mac does (Crea spec §9.6):
 
 - **When:** when the app is left (Home, app switcher, lock), when the book is closed, every ten minutes while it is open, and before an older text is brought back. Nothing new, no snapshot. Quietly: the Protokoll lists each one with its time (a few milliseconds).
-- **What:** a commit on `refs/crea/snapshots/<device>` with the trailer `Crea-Snapshot: <device>`, after the device's previous snapshot while that still builds on the last version, otherwise after the last version. The tree is built in an index of its own that is never written (`MobileBook.snapshot`: a second libgit2 handle on the repository, `read_tree` of HEAD, `add_all`, `update_all`, `write_tree`), so the book's index, files and branches stay as they are. The ref name and message come from ZadurCore (`Snapshots`), which the Mac now uses too. The device's ID is a random `ZadurID`, kept in the app's settings.
+- **What:** a commit on `refs/crea/snapshots/<device>` with the trailer `Crea-Snapshot: <device>`, after the device's previous snapshot while that still builds on the last version, otherwise after the last version. The tree is built in an index of its own that is never written (`LibGit2Engine.workingTree`: a second libgit2 handle on the repository, `read_tree` of HEAD, `add_all`, `update_all`, `write_tree`), so the book's index, files and branches stay as they are. What goes into a snapshot and its message are ZadurKit's (`BookVersions.snapshot`, `Snapshots`), the same code as on the Mac. The device's ID is a random `ZadurID`, kept in the app's settings.
 - **Sent along** when a sync or *Mit Server verbinden* sends versions, as the Mac sends its own (`+refs/crea/snapshots/<device>`); a server that refuses them changes nothing.
 - **Verlauf:** with a scene open, it first lists that scene's versions and this device's snapshots since the last version, newest first, with the scene's words then (as the Mac's inspector, without following renames from before an import). Tapping one compares it with the text now (green: come since, struck through: gone since). *Diese Fassung wiederherstellen* takes a snapshot of the text now, then puts the older text into the editor as one edit and writes it to disk. Nothing is saved as a version.
 - Checked with the git program on a book from the simulator: the snapshot's parent is the last version, `git diff --cached` is empty, the working tree equals the snapshot, `git fsck` is clean, and the Mac's history query (`git log HEAD..refs/crea/snapshots/<device> -- scenes/`) finds it. Restoring a version and then the snapshot again put the right text on disk each time. The ten-minute timer and the iPad weren't tried.
+
+## Statistics and the timeline
+
+Both open from the menu under the book's title in the contents (*Statistik*, *Zeitleiste*); the word count under the contents opens the statistics too.
+
+- **The same figures as the Mac:** `WritingStats` and `BookVersions.writingStats` are in ZadurKit and read the commits through the `GitEngine`, here libgit2 (`log` from every branch, `files(at:)`, `blobs`). Versions on experiments count; a version without word trailers (made by hand with git) is counted from its files once, and the count kept in the book's `.local/zadur-word-counts.json`, as on the Mac.
+- **The same views:** `Zadur/Sources/WritingStatsView.swift` and `StoryTimelineView.swift` are compiled into both apps; the device shows them as sheets. The tiles go two by two where four in a row don't fit; the goal fields have a number pad.
+- **Writing time:** the editor tells the app when something is typed, and each minute with typing in it counts, as on the Mac. The minutes go into the next version as `Crea-Minutes` (from *Version sichern* or a sync) and show as today's time until then.
+- **Goals:** the daily goal is this device's, the book's goal travels with the book (`goal` in the manifest).
+- Tried in the simulator on the example book: both sheets, both orders of the timeline, opening a scene from it; typing a word showed in *Heute* (words and one minute). The Mac's self-test draws both views in its own windows with a test book (`SelfTest+Stats.swift`).
 
 ## Wiki and notes
 
@@ -213,6 +225,7 @@ Two things about iOS met on the way:
 | `ZadurMobile/Sources/ServerMerge.swift`, `MergeView.swift` | Merging with the server's version, and the screen that asks the writer |
 | `ZadurMobile/Sources/WebEditor.swift` | The Mac's editor (`editor/`) in a web view: loading and reading a scene's text, settings, the format bar |
 | `ZadurMobile/Sources/HistoryViews.swift` | The Verlauf: a scene's versions and snapshots, comparing, bringing one back |
+| `ZadurMobile/Sources/StatsSheets.swift` | The statistics and the timeline as sheets, around the views shared with the Mac (`Zadur/Sources/WritingStatsView.swift`, `StoryTimelineView.swift`) |
 | `ZadurMobile/Sources/WikiViews.swift` | The wiki: entries by kind, search, new entries and notes, an entry's fields, where it occurs |
 | `ZadurMobile/Sources/CommentViews.swift` | The book's comments and TODOs: list, filter, jump, settle |
 | `ZadurMobile/Sources/Spelling.swift` | The spelling check with iOS's dictionaries (`SpellChecker`), and the suggestions above the keyboard |

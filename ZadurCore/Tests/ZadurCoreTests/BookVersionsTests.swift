@@ -30,4 +30,14 @@ final class BookVersionsTests: XCTestCase {
         XCTAssertEqual(BookVersions.newestFirst([], versions).map(\.id), ["v3", "v2", "v1"])
         XCTAssertEqual(BookVersions.newestFirst(snapshots, []).map(\.id), ["s1-s"])
     }
+
+    func testWordsTodayAfterAVersionWithoutCounts() {
+        let now = Date()
+        let counted = GitCommit(hash: "c1", parents: [], date: now, author: "T", subject: "Crea-Words: 50", body: "Crea-Words: 50")
+        let bare = GitCommit(hash: "b1", parents: [], date: now, author: "T", subject: "Von Hand", body: "")
+        let stats = WritingStats(progress: [.init(commit: "b1", date: now, words: 40)], days: [])
+        XCTAssertEqual(stats.wordsToday(lastVersion: counted, totalWords: 53, now: now), 3, "from the trailer")
+        XCTAssertEqual(stats.wordsToday(lastVersion: bare, totalWords: 43, now: now), 3, "from the version's files")
+        XCTAssertEqual(WritingStats.empty.wordsToday(lastVersion: bare, totalWords: 43, now: now), 0, "not read yet")
+    }
 }

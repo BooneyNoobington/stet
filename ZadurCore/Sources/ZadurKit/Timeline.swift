@@ -115,35 +115,37 @@ public struct TimelineEntry: Identifiable, Equatable {
     public var id: String { sceneID }
 }
 
-extension Book {
+extension TimelineEntry {
     static let dateKeys = ["datum", "date", "tag"]
     static let timeKeys = ["uhrzeit", "zeit", "time"]
     static let placeKeys = ["ort", "place", "schauplatz"]
+}
 
+extension Manifest {
     /// Every placed scene in reading order, with its story time (from its own facts, or its
-    /// chapter's or part's) and whether it jumps back.
-    public func timeline() -> [TimelineEntry] {
+    /// chapter's or part's) and whether it jumps back. `scene` reads a scene's file.
+    public func timeline(scene: (String) -> SceneFile?) -> [TimelineEntry] {
         var entries: [TimelineEntry] = []
         var latest: StoryTime?
-        for (index, id) in manifest.sceneIDs.enumerated() {
-            let scene = try? readScene(id)
-            let facts = manifest.effectiveFacts(ofScene: id, own: scene?.factList ?? [])
+        for (index, id) in sceneIDs.enumerated() {
+            let file = scene(id)
+            let facts = effectiveFacts(ofScene: id, own: file?.factList ?? [])
             func value(_ keys: [String]) -> String? {
                 facts.first { keys.contains($0.key.lowercased()) }?.value.trimmingCharacters(in: .whitespaces)
             }
-            let date = value(Self.dateKeys)
-            let clock = value(Self.timeKeys)
+            let date = value(TimelineEntry.dateKeys)
+            let clock = value(TimelineEntry.timeKeys)
             let time = date.flatMap { StoryTime.parse(date: $0, time: clock) }
             let flashback = time.map { current in latest.map { current < $0 } ?? false } ?? false
             if let time, !flashback { latest = max(latest ?? time, time) }
             entries.append(TimelineEntry(
                 sceneID: id,
-                title: scene?.displayTitle ?? id,
-                chapterTitle: manifest.chapter(containing: id)?.title ?? "",
+                title: file?.displayTitle ?? id,
+                chapterTitle: chapter(containing: id)?.title ?? "",
                 position: index + 1,
                 time: time,
                 timeText: [date, clock].compactMap { $0 }.joined(separator: " · "),
-                place: value(Self.placeKeys).map { Fact("", $0).displayValue },
+                place: value(TimelineEntry.placeKeys).map { Fact("", $0).displayValue },
                 isFlashback: flashback
             ))
         }

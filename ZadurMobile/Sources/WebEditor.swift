@@ -63,6 +63,8 @@ final class WebEditor: NSObject {
 
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored var onChange: (() -> Void)?
+    /// Typing, at most every 15 seconds: the writing minutes count from it.
+    @ObservationIgnored var onActivity: (() -> Void)?
     @ObservationIgnored var onWords: ((Int) -> Void)?
     /// A wiki entry is to be opened (by its ID), or a selected name to get one.
     @ObservationIgnored var onOpenWiki: ((String) -> Void)?
@@ -317,6 +319,8 @@ extension WebEditor: WKScriptMessageHandler {
             readyWaiters.removeAll()
         case "changed":
             onChange?()
+        case "activity":
+            onActivity?()
         case "stats":
             onWords?((body["words"] as? NSNumber)?.intValue ?? 0)
         case "cursor":

@@ -393,6 +393,8 @@ struct BookView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showsVersions = false
+    @State private var showsStats = false
+    @State private var showsTimeline = false
     @State private var asksForAuthor = false
     @State private var deleting: SceneRow?
 
@@ -486,6 +488,11 @@ struct BookView: View {
                 }
             }
             .navigationTitle(model.bookTitle ?? "")
+            // Tap the book's title: what's about the whole book.
+            .toolbarTitleMenu {
+                Button("Statistik", systemImage: "chart.bar") { showsStats = true }
+                Button("Zeitleiste", systemImage: "calendar") { showsTimeline = true }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Bücher") { Task { await model.closeBook() } }
@@ -494,9 +501,15 @@ struct BookView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 HStack {
-                    Text((model.totalWords == 1 ? "1 Wort" : "\(model.totalWords) Wörter") + (model.hasServer ? "" : " · nur auf diesem \(AppModel.deviceName)"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .opacity(isCompact && !model.status.isEmpty ? 0 : 1)  // the message is in the same place
+                    Button {
+                        showsStats = true
+                    } label: {
+                        Text((model.totalWords == 1 ? "1 Wort" : "\(model.totalWords) Wörter") + (model.hasServer ? "" : " · nur auf diesem \(AppModel.deviceName)"))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Zeigt die Statistik")
+                    .opacity(isCompact && !model.status.isEmpty ? 0 : 1)  // the message is in the same place
                     Spacer()
                     Menu {
                         Button("Neue Szene", systemImage: "doc.badge.plus") { model.addScene(after: model.selectedSceneID) }
@@ -556,6 +569,8 @@ struct BookView: View {
         .sheet(item: $model.loginRequest) { LoginSheet(request: $0) }
         .fullScreenCover(isPresented: Binding(get: { model.openMerge != nil }, set: { _ in })) { MergeView() }
         .sheet(isPresented: $showsVersions) { VersionsSheet { showsVersions = false } }
+        .sheet(isPresented: $showsStats) { StatsSheet { showsStats = false } }
+        .sheet(isPresented: $showsTimeline) { TimelineSheet { showsTimeline = false } }
         .sheet(isPresented: $model.showsWiki) { WikiSheet() }
         .sheet(isPresented: $model.showsComments) { CommentsSheet() }
         .sheet(item: $model.details, onDismiss: { model.detailsClosed() }) { DetailsSheet(details: model.readDetails($0)) }

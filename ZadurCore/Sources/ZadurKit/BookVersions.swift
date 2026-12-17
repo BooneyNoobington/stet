@@ -17,7 +17,8 @@ public struct SceneVersion: Identifiable, Equatable {
 }
 
 /// What Zadur does with a book's versions, the same on the Mac and on the device; the git
-/// work is the engine's. For now snapshots and a scene's history (DESIGN.md §16).
+/// work is the engine's: snapshots, a scene's history and the writing statistics
+/// (`writingStats`, in WritingStats.swift); DESIGN.md §16.
 public struct BookVersions {
     public let engine: any GitEngine
 

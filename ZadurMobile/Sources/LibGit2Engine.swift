@@ -34,8 +34,26 @@ final class LibGit2Engine: GitEngine {
     }
 
     /// Without following renames: libgit2 can't.
-    func log(from revision: String, hiding: String?, path: String?, followRenames: Bool, limit: Int?) async throws -> [GitCommit] {
-        try await onQueue { try $0.log(from: revision, hiding: hiding, path: path, limit: limit ?? .max) }
+    func log(from revisions: [String], hiding: String?, path: String?, followRenames: Bool, limit: Int?) async throws -> [GitCommit] {
+        try await onQueue { try $0.log(from: revisions, hiding: hiding, path: path, limit: limit ?? .max) }
+    }
+
+    func references(under prefix: String) async -> [String] {
+        (try? await onQueue { $0.references(matching: prefix + "*") }) ?? []
+    }
+
+    func files(at revision: String) async throws -> [String: String] {
+        try await onQueue { try $0.files(at: revision) }
+    }
+
+    func blobs(_ ids: [String]) async throws -> [String: Data] {
+        try await onQueue { repository in
+            var contents: [String: Data] = [:]
+            for hex in ids {
+                if let id = try? Self.id(hex), let data = repository.blob(id) { contents[hex] = data }
+            }
+            return contents
+        }
     }
 
     func isAncestor(_ ancestor: String, of commit: String) async -> Bool {

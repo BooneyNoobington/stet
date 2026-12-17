@@ -29,11 +29,11 @@ As of 2026-12-17.
 
 **Mobile**
 - **Experiments and milestones** on the device. Branching is what sets Zadur apart, and the merge rules are already shared.
-- **The timeline and the book's own details** (title, authors, which fields scenes have), plus a wiki entry's facts on a tapped name (the Mac's card opens only for a trackpad or mouse) and `[[links]]` between entries.
+- **The book's own details** (title, authors, which fields scenes have), plus a wiki entry's facts on a tapped name (the Mac's card opens only for a trackpad or mouse) and `[[links]]` between entries.
 - **Syncing by itself**, when a book opens or closes, and finishing a sync when the app is left.
 
 **Both**
-- **Split ZadurCore**, continued: the portable part is ZadurKit since 2026-12-17, and both apps use it, with one version message and, behind the `GitEngine` interface (the git program on the Mac, libgit2 on the device), one way of keeping snapshots and listing a scene's history. Next on it: statistics and the timeline, then experiments and milestones (DESIGN.md §16).
+- **Split ZadurCore**, continued: the portable part is ZadurKit since 2026-12-17, and both apps use it, with one version message and, behind the `GitEngine` interface (the git program on the Mac, libgit2 on the device), one way of keeping snapshots and listing a scene's history, and the same statistics and timeline (the views too). Next on it: experiments and milestones (DESIGN.md §16).
 - **An English user interface.**
 
 **Mac**

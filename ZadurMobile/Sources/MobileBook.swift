@@ -182,9 +182,9 @@ final class MobileBook {
     /// Like the Mac's sync, reduced to the main version: save what's new here, fetch, bring in
     /// the server's versions (fast-forward or merge), send what's new here. With `.undecided`
     /// nothing is sent yet.
-    func sync(author: Author? = nil, credentials: GitCredentials, device: String = DeviceID.current) throws -> SyncResult {
+    func sync(author: Author? = nil, activeMinutes: Int? = nil, credentials: GitCredentials, device: String = DeviceID.current) throws -> SyncResult {
         var result = SyncResult()
-        result.saved = try Self.measure("Version", &result.timings) { try saveVersion(author: author) }
+        result.saved = try Self.measure("Version", &result.timings) { try saveVersion(author: author, activeMinutes: activeMinutes) }
         try Self.measure("Holen", &result.timings) { try repository.fetch(context: RemoteContext(credentials: credentials)) }
         result.integration = try Self.measure("Einarbeiten", &result.timings) { try integrate(author: author) }
         if case .undecided = result.integration { return result }

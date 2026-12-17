@@ -149,6 +149,10 @@ final class AppModel {
     private(set) var chapters: [ChapterRow] = []
     private(set) var totalWords = 0
     private(set) var versions: [GitCommit] = []
+    /// The open book's writing statistics, read when they're shown.
+    private(set) var stats: WritingStats?
+    /// The minutes with typing since the last version (`Crea-Active-Minutes`), as on the Mac.
+    private var activeMinutes = Set<Int>()
     private(set) var status = ""
     private(set) var busy = false
     /// Git may change the scenes' files (syncing, merging, loading): nothing is typed meanwhile.
@@ -556,6 +560,8 @@ final class AppModel {
 
     func closeBook() async {
         await takeSnapshot()
+        activeMinutes = []
+        stats = nil
         snapshotTimer?.cancel()
         snapshotTimer = nil
         sceneHistory = nil
@@ -817,6 +823,7 @@ final class AppModel {
         let editor = WebEditor()
         editor.textScale = textScale
         editor.onChange = { [weak self] in self?.editorChanged() }
+        editor.onActivity = { [weak self] in self?.activeMinutes.insert(Int(Date().timeIntervalSince1970 / 60)) }
         editor.onWords = { [weak self] in self?.editorCounted($0) }
         editor.onOpenWiki = { [weak self] in self?.openWiki($0) }
         editor.onAddToWiki = { [weak self] name, kind in self?.addToWiki(name, kind: kind) }
@@ -991,6 +998,49 @@ final class AppModel {
             isProblem = true
             return false
         }
+    }
+
+    // MARK: Statistics and the timeline (shared with the Mac: WritingStatsView, StoryTimelineView)
+
+    var unsavedMinutes: Int { activeMinutes.count }
+
+    /// Reads the statistics from all versions (`BookVersions.writingStats`, with libgit2).
+    func loadStats() async {
+        await persistEditor()
+        guard let book else { return }
+        let url = book.url
+        do {
+            let start = Date()
+            stats = try await MobileBook.versions(of: url).writingStats(wordCountsFile: WritingStats.wordCountsFile(inBook: url))
+            record(String(format: "Statistik: %.3f s", Date().timeIntervalSince(start)))
+        } catch {
+            record("Statistik: \(error.localizedDescription)")
+        }
+    }
+
+    /// The book as it is now, for the statistics.
+    var statsBook: WritingStatsBook? {
+        guard let book else { return nil }
+        let scenes = chapters.flatMap(\.scenes)
+        return WritingStatsBook(
+            manifest: book.manifest, totalWords: totalWords,
+            wordCounts: Dictionary(scenes.map { ($0.id, $0.words) }, uniquingKeysWith: { first, _ in first }),
+            doneScenes: Set(scenes.filter { $0.status == .done }.map(\.id)),
+            lastVersion: versions.first, unsavedMinutes: unsavedMinutes
+        )
+    }
+
+    /// The book's word goal (it travels with the book).
+    func setBookGoal(_ goal: Int?) {
+        guard let book, book.manifest.goal != goal else { return }
+        changeStructure { try $0.updateManifest { $0.goal = goal } }
+    }
+
+    /// Every placed scene with its story time (`Manifest.timeline`), with what's typed.
+    func timeline() async -> [TimelineEntry] {
+        await persistEditor()
+        guard let book else { return [] }
+        return book.manifest.timeline { try? book.readScene($0) }
     }
 
     // MARK: Spelling (the Mac's Spelling.swift, with iOS's dictionaries)
@@ -1276,7 +1326,9 @@ final class AppModel {
         await persistEditor()
         await perform("Version sichern", keepsText: true) {
             let author = author
-            let result = try await timed("Version sichern") { try book.saveVersion(author: author) }
+            let minutes = activeMinutes.count
+            let result = try await timed("Version sichern") { try book.saveVersion(author: author, activeMinutes: minutes) }
+            if result != nil { activeMinutes.removeAll() }
             status = result.map { "Gesichert: \($0.subject)" } ?? "Nichts Neues zu sichern."
             try await show(book)
         }
@@ -1292,16 +1344,17 @@ final class AppModel {
         // Books that came over SSH need their HTTPS address first.
         guard !ServerSheet.isSSH(address) else { askForNewAddress(); return }
         await perform("Abgleichen") {
-            let credentials = credentials(for: address, login: login), author = author
+            let credentials = credentials(for: address, login: login), author = author, minutes = activeMinutes.count
             let result: MobileBook.SyncResult
             do {
-                result = try await background { try book.sync(author: author, credentials: credentials) }
+                result = try await background { try book.sync(author: author, activeMinutes: minutes, credentials: credentials) }
             } catch let error as LoginError {
                 askForLogin(at: address, error.problem, given: login)
                 throw error
             }
             keep(login, for: address)
             loginRequest = nil
+            if result.saved != nil { activeMinutes.removeAll() }
             for (label, seconds) in result.timings { record(String(format: "%@: %.3f s", label, seconds)) }
             switch result.integration {
             case .upToDate: status = result.pushed ? "Gesendet." : "Alles auf dem neuesten Stand."

@@ -203,6 +203,9 @@ targets:
       - path: ZadurMobile/Sources
       # The shelf of covers, shared with the Mac's start screen.
       - path: Zadur/Sources/Bookshelf.swift
+      # Statistics and the timeline, shared with the Mac's windows.
+      - path: Zadur/Sources/WritingStatsView.swift
+      - path: Zadur/Sources/StoryTimelineView.swift
         group: ZadurMobile/Shared
       # From the icon kit: the plain z (ZadurPlain). The Mac has the z with the period (AppIcon),
       # a small sign that the two apps aren't quite the same.

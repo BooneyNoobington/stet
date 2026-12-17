@@ -71,10 +71,20 @@ public protocol GitEngine: AnyObject {
     /// The contents of `path` at `revision`; nil if it isn't there.
     func show(_ path: String, at revision: String) async -> Data?
 
-    /// The commits from `revision` that `hiding` doesn't have (`git log hiding..revision`),
-    /// newest first; with a `path`, those in which it changed. Empty if `revision` names none.
-    /// `followRenames` where the engine can (the git program can, libgit2 can't).
-    func log(from revision: String, hiding: String?, path: String?, followRenames: Bool, limit: Int?) async throws -> [GitCommit]
+    /// The commits reachable from any of `revisions` that `hiding` doesn't have
+    /// (`git log <revisions> ^hiding`), newest first; with a `path`, those in which it changed.
+    /// Revisions that name nothing are left out; empty if none names a commit. `followRenames`
+    /// where the engine can (the git program can, libgit2 can't).
+    func log(from revisions: [String], hiding: String?, path: String?, followRenames: Bool, limit: Int?) async throws -> [GitCommit]
+
+    /// The refs whose names start with `prefix` (e.g. `refs/heads/`), full names, sorted.
+    func references(under prefix: String) async -> [String]
+
+    /// The files in `revision`'s tree, every folder deep: path → object id (`git ls-tree -r`).
+    func files(at revision: String) async throws -> [String: String]
+
+    /// Stored files by object id (`git cat-file --batch`); ids that aren't there are left out.
+    func blobs(_ ids: [String]) async throws -> [String: Data]
 
     /// True if `ancestor` is `commit` or comes before it.
     func isAncestor(_ ancestor: String, of commit: String) async -> Bool
@@ -89,4 +99,11 @@ public protocol GitEngine: AnyObject {
 
     /// Points `name` at `commit`, wherever it pointed before (`git update-ref`).
     func setReference(_ name: String, to commit: String) async throws
+}
+
+extension GitEngine {
+    /// The log from one revision.
+    public func log(from revision: String, hiding: String? = nil, path: String? = nil, followRenames: Bool = false, limit: Int? = nil) async throws -> [GitCommit] {
+        try await log(from: [revision], hiding: hiding, path: path, followRenames: followRenames, limit: limit)
+    }
 }

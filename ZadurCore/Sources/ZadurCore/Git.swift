@@ -244,7 +244,7 @@ public final class Git {
     }
 
     /// Contents of blobs by object id (one `cat-file --batch` for all of them).
-    func blobs(_ ids: [String]) async throws -> [String: Data] {
+    public func blobs(_ ids: [String]) async throws -> [String: Data] {
         guard !ids.isEmpty else { return [:] }
         let output = try await run(["cat-file", "--batch"], input: Data((ids.joined(separator: "\n") + "\n").utf8))
         let bytes = [UInt8](output.data)
@@ -280,14 +280,20 @@ public final class Git {
 
     /// History of `revision` (optionally limited to one path, following renames).
     public func log(_ revision: String = "HEAD", path: String? = nil, follow: Bool = true, limit: Int? = nil) async throws -> [Commit] {
+        try await log(revisions: [revision], path: path, follow: follow, limit: limit)
+    }
+
+    /// History of several revisions together (`git log a b ^c`).
+    func log(revisions: [String], path: String? = nil, follow: Bool = true, limit: Int? = nil) async throws -> [Commit] {
+        guard !revisions.isEmpty else { return [] }  // git log would take HEAD
         var args = ["log", "--format=%x1e%H%x1f%P%x1f%aI%x1f%an%x1f%ae%x1f%s%x1f%b%x1f%N%x1f"]
         if let limit { args.append("--max-count=\(limit)") }
         if path != nil {
             args.append("--name-only")
             if follow { args.append("--follow") }
         }
-        args.append(revision)
-        if let path { args += ["--", path] }
+        args += revisions
+        if let path { args += ["--", path] } else { args.append("--") }
 
         let output = try await run(args, allowedStatus: [0, 128])
         guard output.status == 0 else { return [] }  // e.g. no commits yet
@@ -336,8 +342,31 @@ public final class Git {
 
 /// The Mac's git for what ZadurKit does with versions (`BookVersions`): the git program.
 extension Git: GitEngine {
-    public func log(from revision: String, hiding: String?, path: String?, followRenames: Bool, limit: Int?) async throws -> [GitCommit] {
-        try await log(hiding.map { "\($0)..\(revision)" } ?? revision, path: path, follow: followRenames, limit: limit)
+    public func log(from revisions: [String], hiding: String?, path: String?, followRenames: Bool, limit: Int?) async throws -> [GitCommit] {
+        // Only what exists: git refuses the whole log for one unknown revision.
+        var known: [String] = []
+        for revision in revisions where await resolve(revision) != nil { known.append(revision) }
+        guard !known.isEmpty else { return [] }
+        var hidden: [String] = []
+        if let hiding, await resolve(hiding) != nil { hidden = ["^" + hiding] }
+        return try await log(revisions: known + hidden, path: path, follow: followRenames && known.count == 1, limit: limit)
+    }
+
+    public func references(under prefix: String) async -> [String] {
+        let pattern = prefix.hasSuffix("/") ? String(prefix.dropLast()) : prefix
+        return await refs(matching: pattern).filter { $0.hasPrefix(prefix) }.sorted()
+    }
+
+    public func files(at revision: String) async throws -> [String: String] {
+        let listing = try await run(["ls-tree", "-r", "-z", "--full-tree", revision]).string
+        var files: [String: String] = [:]
+        for record in listing.split(separator: "\0") {
+            guard let tab = record.firstIndex(of: "\t") else { continue }
+            let meta = record[..<tab].split(separator: " ")
+            guard meta.count == 3, meta[1] == "blob" else { continue }
+            files[String(record[record.index(after: tab)...])] = String(meta[2])
+        }
+        return files
     }
 
     public func isAncestor(_ ancestor: String, of commit: String) async -> Bool {

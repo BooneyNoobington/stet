@@ -287,16 +287,18 @@ final class GitRepository {
         return Data(bytes: bytes, count: size)
     }
 
-    /// The commits from `tip` that `hiding` doesn't have, newest first: `git log hiding..tip`.
-    /// With a `path`, those in which it changed and is there (`-- path`, without following
-    /// renames). Empty if `tip` names no commit (no version yet).
-    func log(from tip: String = "HEAD", hiding: String? = nil, path: String? = nil, limit: Int = 20) throws -> [GitCommit] {
-        guard var start = find(tip) else { return [] }
+    /// The commits reachable from any of `tips` that `hiding` doesn't have, newest first:
+    /// `git log <tips> ^hiding`. With a `path`, those in which it changed and is there
+    /// (`-- path`, without following renames). Tips that name nothing are left out; empty if
+    /// none names a commit (no version yet).
+    func log(from tips: [String] = ["HEAD"], hiding: String? = nil, path: String? = nil, limit: Int = 20) throws -> [GitCommit] {
+        let starts = tips.compactMap { find($0) }
+        guard !starts.isEmpty else { return [] }
         var walk: OpaquePointer?
         try LibGit2.check(git_revwalk_new(&walk, pointer), "log")
         defer { git_revwalk_free(walk) }
         git_revwalk_sorting(walk, GIT_SORT_TOPOLOGICAL.rawValue | GIT_SORT_TIME.rawValue)
-        try LibGit2.check(git_revwalk_push(walk, &start), "log")
+        for var start in starts { try LibGit2.check(git_revwalk_push(walk, &start), "log") }
         if let hiding, var hidden = find(hiding) { try LibGit2.check(git_revwalk_hide(walk, &hidden), "log") }
         var commits: [GitCommit] = []
         var oid = git_oid()
@@ -352,6 +354,36 @@ final class GitRepository {
         defer { git_note_free(note) }
         let text = git_note_message(note).map { String(cString: $0) }?.trimmingCharacters(in: .whitespacesAndNewlines)
         return text?.isEmpty == false ? text : nil
+    }
+
+    /// The files in `revision`'s tree, every folder deep: path → object id (`git ls-tree -r`).
+    func files(at revision: String) throws -> [String: String] {
+        guard var id = find("\(revision)^{tree}") else { throw LibGit2.error(-3, "ls-tree", detail: revision) }
+        var tree: OpaquePointer?
+        try LibGit2.check(git_tree_lookup(&tree, pointer, &id), "ls-tree")
+        defer { git_tree_free(tree) }
+        var files: [String: String] = [:]
+        try collect(tree, prefix: "", into: &files)
+        return files
+    }
+
+    private func collect(_ tree: OpaquePointer?, prefix: String, into files: inout [String: String]) throws {
+        for index in 0..<git_tree_entrycount(tree) {
+            guard let entry = git_tree_entry_byindex(tree, index), let id = git_tree_entry_id(entry)?.pointee else { continue }
+            let path = prefix + String(cString: git_tree_entry_name(entry))
+            switch git_tree_entry_type(entry) {
+            case GIT_OBJECT_BLOB:
+                files[path] = id.hex
+            case GIT_OBJECT_TREE:
+                var oid = id
+                var subtree: OpaquePointer?
+                try LibGit2.check(git_tree_lookup(&subtree, pointer, &oid), "ls-tree")
+                defer { git_tree_free(subtree) }
+                try collect(subtree, prefix: path + "/", into: &files)
+            default:
+                continue  // a nested repository's commit
+            }
+        }
     }
 
     /// A commit's whole message, as it's stored (`git log -1 --format=%B`, untrimmed).
