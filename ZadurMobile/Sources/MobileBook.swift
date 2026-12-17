@@ -238,14 +238,14 @@ final class MobileBook {
     /// Like the Mac's sync, reduced to the main version: save what's new here, fetch, bring in
     /// the server's versions (fast-forward or merge), send what's new here. With `.undecided`
     /// nothing is sent yet.
-    func sync(author: Author? = nil, credentials: GitCredentials, hostKeys: HostKeyStore?, device: String = DeviceID.current) throws -> SyncResult {
+    func sync(author: Author? = nil, credentials: GitCredentials, device: String = DeviceID.current) throws -> SyncResult {
         var result = SyncResult()
         result.saved = try Self.measure("Version", &result.timings) { try saveVersion(author: author) }
-        try Self.measure("Holen", &result.timings) { try repository.fetch(context: RemoteContext(credentials: credentials, hostKeys: hostKeys)) }
+        try Self.measure("Holen", &result.timings) { try repository.fetch(context: RemoteContext(credentials: credentials)) }
         result.integration = try Self.measure("Einarbeiten", &result.timings) { try integrate(author: author) }
         if case .undecided = result.integration { return result }
         let start = Date()
-        result.pushed = try push(credentials: credentials, hostKeys: hostKeys, device: device)
+        result.pushed = try push(credentials: credentials, device: device)
         if result.pushed { result.timings.append(("Senden", Date().timeIntervalSince(start))) }
         return result
     }
@@ -277,18 +277,18 @@ final class MobileBook {
     /// Gives a book that is only on this device a server, and sends it there with its whole
     /// history. The server has to be empty (or have this very book already); otherwise, as on any
     /// failure, the book stays as it was, without a server.
-    func connect(to address: String, author: Author? = nil, credentials: GitCredentials, hostKeys: HostKeyStore?, device: String = DeviceID.current) throws {
+    func connect(to address: String, author: Author? = nil, credentials: GitCredentials, device: String = DeviceID.current) throws {
         guard server == nil else { throw ConnectError.hasServer }
         _ = try saveVersion(author: author)
         try repository.addServer(address)
         do {
-            try repository.fetch(context: RemoteContext(credentials: credentials, hostKeys: hostKeys))
+            try repository.fetch(context: RemoteContext(credentials: credentials))
             let there = repository.references(matching: "refs/remotes/\(GitRepository.remoteName)/*")
             if !there.isEmpty {
                 // Only this book, at most as far as it is here.
                 guard there == [upstream], repository.aheadBehind("HEAD", upstream)?.behind == 0 else { throw ConnectError.notEmpty }
             }
-            _ = try push(credentials: credentials, hostKeys: hostKeys, device: device)
+            _ = try push(credentials: credentials, device: device)
             try repository.trackServer(branch)
         } catch {
             try? repository.removeServer()
@@ -296,14 +296,27 @@ final class MobileBook {
         }
     }
 
+    /// Gives the book's server a new address: the same book reached another way, say over HTTPS
+    /// instead of SSH, or after the server moved. Only if this book is there (its history meets
+    /// this one's); otherwise the old address stays. The next sync brings in and sends what's new.
+    func changeServer(to address: String, credentials: GitCredentials) throws {
+        let namespace = "refs/zadur/peek"
+        defer { for name in repository.references(matching: namespace + "/*") { try? repository.deleteReference(name) } }
+        try repository.peek(at: address, into: namespace, context: RemoteContext(credentials: credentials))
+        guard let theirs = repository.resolve("\(namespace)/\(branch)"), let ours = repository.resolve("HEAD"),
+              repository.mergeBase(ours, theirs) != nil
+        else { throw ConnectError.otherBook }
+        try repository.setServerAddress(address)
+    }
+
     /// Sends what the server doesn't have; false if there's nothing. This device's snapshots go
     /// along, as the Mac sends its own (Crea spec §9.7); a server may refuse them.
-    func push(credentials: GitCredentials, hostKeys: HostKeyStore?, device: String = DeviceID.current) throws -> Bool {
+    func push(credentials: GitCredentials, device: String = DeviceID.current) throws -> Bool {
         guard repository.aheadBehind("HEAD", upstream)?.ahead ?? 1 > 0 else { return false }
         var refspecs = ["refs/heads/\(branch):refs/heads/\(branch)"]
         let snapshots = Snapshots.ref(device: device)
         if repository.resolve(snapshots) != nil { refspecs.append("+\(snapshots):\(snapshots)") }
-        try repository.push(refspecs, context: RemoteContext(credentials: credentials, hostKeys: hostKeys))
+        try repository.push(refspecs, context: RemoteContext(credentials: credentials))
         return true
     }
 
@@ -383,11 +396,13 @@ enum DeviceID {
 enum ConnectError: Error, LocalizedError {
     case hasServer
     case notEmpty
+    case otherBook
 
     var errorDescription: String? {
         switch self {
         case .hasServer: "Dieses Buch hat schon einen Server."
         case .notEmpty: "Auf dem Server liegt schon etwas anderes. Lege dort ein leeres Repository an (ohne README) und gib dessen Adresse an."
+        case .otherBook: "Unter dieser Adresse liegt nicht dieses Buch."
         }
     }
 }

@@ -71,7 +71,6 @@ struct LibraryView: View {
                 Button { showsSettings = true } label: { Label("Einstellungen", systemImage: "gearshape") }
             }
         }
-        .hostKeyAlert(active: model.serverTask == nil && !showsSettings)
         .sheet(isPresented: $showsNewBook) { NewBookSheet() }
         .sheet(isPresented: $showsSettings) { SettingsSheet() }
         .sheet(item: $model.serverTask) { ServerSheet(task: $0) }

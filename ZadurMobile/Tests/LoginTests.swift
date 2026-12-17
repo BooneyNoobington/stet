@@ -30,6 +30,14 @@ final class LoginTests: XCTestCase {
         XCTAssertFalse(ServerSheet.isSSH(""))
     }
 
+    /// Zadur mobile has no SSH: a book that came over SSH is offered the same server over HTTPS.
+    func testTheHTTPSAddressOfAnSSHBook() {
+        XCTAssertEqual(ServerSheet.httpsAddress(for: "ssh://git@git.example.org:2222/ich/buch.git"), "https://git.example.org/ich/buch.git")
+        XCTAssertEqual(ServerSheet.httpsAddress(for: "git@git.example.org:ich/buch.git"), "https://git.example.org/ich/buch.git")
+        XCTAssertEqual(ServerSheet.httpsAddress(for: " git@nas.local:/srv/git/buch.git "), "https://nas.local/srv/git/buch.git")
+        XCTAssertEqual(ServerSheet.httpsAddress(for: "ssh://git@[fd00::1]:2222/ich/buch.git"), "https://[fd00::1]/ich/buch.git")
+    }
+
     func testALoginIsKeptPerServer() throws {
         XCTAssertNil(ServerLogins.login(for: address))
         try ServerLogins.save(ServerLogin(name: "lene", password: "token-1"), for: address)

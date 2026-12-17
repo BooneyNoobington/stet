@@ -40,28 +40,6 @@ struct RootView: View {
 
 // MARK: - Library: the books on this device; start one, or get one from a server
 
-/// Asks whether to take a server's new SSH key (`AppModel.changedHostKey`). On the view that
-/// is in front: the library or the book, or the server or login sheet over them (`active`).
-struct HostKeyAlert: ViewModifier {
-    @Environment(AppModel.self) private var model
-    var active = true
-
-    func body(content: Content) -> some View {
-        content.alert("Anderer Schlüssel beim Server",
-                      isPresented: Binding(get: { active && model.changedHostKey != nil }, set: { if !$0 { model.changedHostKey = nil } }),
-                      presenting: model.changedHostKey) { changed in
-            Button("Neuen Schlüssel annehmen", role: .destructive) { Task { await model.acceptChangedHostKey(changed) } }
-            Button("Abbrechen", role: .cancel) {}
-        } message: { changed in
-            Text(changed.explanation)
-        }
-    }
-}
-
-extension View {
-    func hostKeyAlert(active: Bool = true) -> some View { modifier(HostKeyAlert(active: active)) }
-}
-
 struct NewBookSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -114,8 +92,10 @@ struct NewBookSheet: View {
     }
 }
 
-/// The server's address and how to log in there: to get a book from a server, or to give the
-/// open book one. HTTPS takes a name and a password or token; SSH this device's key.
+/// The server's address and how to log in there: to get a book from a server, to give the open
+/// book one, or to give its server a new address. Over HTTPS with a name and a password or
+/// token. Zadur mobile has no SSH, so that its only encryption is Apple's
+/// (scripts/build-libgit2-ios.sh).
 struct ServerSheet: View {
     @Environment(AppModel.self) private var model
     let task: ServerTask
@@ -124,6 +104,53 @@ struct ServerSheet: View {
     static func isSSH(_ address: String) -> Bool {
         let address = address.trimmingCharacters(in: .whitespaces).lowercased()
         return address.hasPrefix("ssh://") || (!address.contains("://") && address.contains("@") && address.contains(":"))
+    }
+
+    /// The HTTPS address a server likely has for the book at the SSH `address`: the same server
+    /// and path, as Gitea, GitHub and GitLab have them, without SSH's user and port.
+    static func httpsAddress(for address: String) -> String {
+        let address = address.trimmingCharacters(in: .whitespaces)
+        var host = "", path = ""
+        if address.lowercased().hasPrefix("ssh://") {
+            let components = URLComponents(string: address)
+            host = components?.host ?? ""
+            path = components?.path ?? ""
+        } else if let at = address.firstIndex(of: "@"), let colon = address[at...].firstIndex(of: ":") {
+            host = String(address[address.index(after: at)..<colon])
+            path = String(address[address.index(after: colon)...])
+        }
+        if host.contains(":") && !host.hasPrefix("[") { host = "[\(host)]" }
+        if !path.hasPrefix("/") { path = "/" + path }
+        return "https://\(host)\(path)"
+    }
+
+    private var title: String {
+        switch task {
+        case .load: "Vom Server laden"
+        case .connect: "Mit Server verbinden"
+        case .changeAddress: "Neue Serveradresse"
+        }
+    }
+
+    private var footer: String {
+        switch task {
+        case .load:
+            "Die Adresse mit https://, die dein Server zum Klonen anzeigt. Ein Buch, das schon auf diesem Gerät ist, wird nur geöffnet."
+        case .connect:
+            "Lege auf dem Server ein leeres Repository an (in Gitea ohne README) und gib hier seine Adresse an. Das Buch geht mit seiner ganzen Geschichte dorthin; danach gleicht „Abgleichen“ es ab."
+        case .changeAddress where Self.isSSH(model.serverAddress ?? ""):
+            "Dieses Buch kam über SSH (\(model.serverAddress ?? "")). Gib die Adresse desselben Buchs mit https:// an. Zadur prüft, ob das Buch dort liegt, und gleicht dann ab."
+        case .changeAddress:
+            "Die neue Adresse desselben Buchs, etwa wenn der Server umgezogen ist. Zadur prüft, ob das Buch dort liegt, und gleicht dann ab."
+        }
+    }
+
+    private func start() async {
+        switch task {
+        case .load: await model.loadBook()
+        case .connect: await model.connect()
+        case .changeAddress: await model.changeServer()
+        }
     }
 
     var body: some View {
@@ -137,11 +164,14 @@ struct ServerSheet: View {
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
                 } footer: {
-                    switch task {
-                    case .load:
-                        Text("Die Adresse, die dein Server zum Klonen anzeigt, mit https:// oder für SSH. Ein Buch, das schon auf diesem Gerät ist, wird nur geöffnet.")
-                    case .connect:
-                        Text("Lege auf dem Server ein leeres Repository an (in Gitea ohne README) und gib hier seine Adresse an. Das Buch geht mit seiner ganzen Geschichte dorthin; danach gleicht „Abgleichen“ es ab.")
+                    Text(footer)
+                }
+
+                if Self.isSSH(model.address) {
+                    Section {
+                        Button("https-Adresse nehmen") { model.address = Self.httpsAddress(for: model.address) }
+                    } footer: {
+                        Text("SSH kann Zadur auf dem \(AppModel.deviceName) nicht. Dein Server zeigt zum Klonen auch eine Adresse mit https:// (Gitea: „HTTPS“ über der Adresse); dort meldest du dich mit Name und Zugriffstoken an.")
                     }
                 }
 
@@ -153,38 +183,25 @@ struct ServerSheet: View {
 
                 Section {
                     Button {
-                        Task { task == .load ? await model.loadBook() : await model.connect() }
+                        Task { await start() }
                     } label: {
-                        Label(task == .load ? "Laden" : "Verbinden und senden", systemImage: task == .load ? "arrow.down.circle" : "arrow.up.circle")
+                        switch task {
+                        case .load: Label("Laden", systemImage: "arrow.down.circle")
+                        case .connect: Label("Verbinden und senden", systemImage: "arrow.up.circle")
+                        case .changeAddress: Label("Adresse ändern und abgleichen", systemImage: "arrow.triangle.2.circlepath")
+                        }
                     }
-                    .disabled(model.busy || model.address.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(model.busy || model.address.trimmingCharacters(in: .whitespaces).isEmpty || Self.isSSH(model.address))
                     StatusRow()
                 }
-
-                if Self.isSSH(model.address) {
-                    Section {
-                        TextField("SSH-Benutzer (wenn nicht in der Adresse)", text: $model.sshUser)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Text(model.publicKey)
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
-                        Button("Schlüssel kopieren") { UIPasteboard.general.string = model.publicKey }
-                    } header: {
-                        Text("SSH-Schlüssel dieses Geräts")
-                    } footer: {
-                        Text("Einmal beim Server eintragen (Gitea: Einstellungen › SSH-Schlüssel). Der private Teil bleibt im Schlüsselbund dieses Geräts. Läuft SSH nicht auf Port 22: ssh://git@server:2222/ich/buch.git.")
-                    }
-                }
             }
-            .navigationTitle(task == .load ? "Vom Server laden" : "Mit Server verbinden")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { model.serverTask = nil }.disabled(model.busy) }
             }
             .interactiveDismissDisabled(model.busy)
             .onAppear { model.fillLogin() }
-            .hostKeyAlert()
         }
     }
 }
@@ -389,16 +406,28 @@ struct BookView: View {
                 Label("Version sichern", systemImage: "checkmark.circle")
             }
             .disabled(model.busy)
-            Button {
-                Task { await model.sync() }
-            } label: {
-                if model.hasServer {
+            if model.hasServer {
+                // Touch and hold for the server's address.
+                Menu {
+                    Button {
+                        model.askForNewAddress()
+                    } label: {
+                        Label("Serveradresse ändern …", systemImage: "server.rack")
+                    }
+                } label: {
                     Label("Abgleichen", systemImage: "arrow.triangle.2.circlepath")
-                } else {
+                } primaryAction: {
+                    Task { await model.sync() }
+                }
+                .disabled(model.busy)
+            } else {
+                Button {
+                    Task { await model.sync() }
+                } label: {
                     Label("Mit Server verbinden", systemImage: "arrow.up.circle")
                 }
+                .disabled(model.busy)
             }
-            .disabled(model.busy)
             Button {
                 showsVersions = true
             } label: {
@@ -524,8 +553,6 @@ struct BookView: View {
         .sheet(isPresented: $asksForAuthor) { AuthorSheet() }
         .sheet(item: $model.serverTask) { ServerSheet(task: $0) }
         .sheet(item: $model.loginRequest) { LoginSheet(request: $0) }
-        // A changed key comes from SSH, which never asks for a login.
-        .hostKeyAlert(active: model.serverTask == nil && model.loginRequest == nil)
         .fullScreenCover(isPresented: Binding(get: { model.openMerge != nil }, set: { _ in })) { MergeView() }
         .sheet(isPresented: $showsVersions) { VersionsSheet { showsVersions = false } }
         .sheet(isPresented: $model.showsWiki) { WikiSheet() }

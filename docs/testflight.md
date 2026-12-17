@@ -14,7 +14,7 @@ As of 2026-12-14. Nothing has been uploaded yet.
 | What | Where |
 |---|---|
 | Privacy manifest: Zadur collects nothing and tracks no one. It gives Apple a reason for three system functions: the app's settings (UserDefaults), the files' dates (libgit2) and elapsed time (libgit2). | `ZadurMobile/Resources/PrivacyInfo.xcprivacy` |
-| Licences: Zadur's own (GPL-3.0-or-later) and those of everything built in. That is the editor's packages, Yams with libYAML, and libgit2 with libssh2 and Mbed TLS. The app shows them under *Über Zadur › Lizenzen*. After changing a dependency, run `scripts/third-party-notices.sh`. | `LICENSE`, `THIRD-PARTY-NOTICES.md` |
+| Licences: Zadur's own (GPL-3.0-or-later) and those of everything built in. That is the editor's packages, Yams with libYAML, and libgit2. The app shows them under *Über Zadur › Lizenzen*. After changing a dependency, run `scripts/third-party-notices.sh`. | `LICENSE`, `THIRD-PARTY-NOTICES.md` |
 | Version and build: *Über Zadur* shows both, for example `1.1.0 (20261214.153200)`, so testers can say which build they mean. | `ZadurMobile/Sources/AboutViews.swift` |
 | Build, sign, upload. | `scripts/upload-testflight.sh` |
 
@@ -62,16 +62,16 @@ Builds expire after 90 days, so upload a new one before then.
 
 App Store Connect asks whether the app uses encryption and of what kind. The answer is a declaration you make, so the repository doesn't answer it for you. The facts:
 
-- **HTTPS** goes through Apple's own encryption (SecureTransport).
-- **SSH** goes through Mbed TLS, built into the app. That is encryption with standard algorithms (such as AES, RSA, ECDH and SHA-2) *in addition to* Apple's.
-- **Nothing proprietary.**
+- **HTTPS** goes through Apple's own encryption (SecureTransport). It is the app's only encryption.
+- **No SSH** since 2026-12-17: libgit2 is built without libssh2 and Mbed TLS, which would have brought encryption with standard algorithms *in addition to* Apple's (scripts/build-libgit2-ios.sh). In App Store Connect's terms, that kind needs the French encryption declaration for the App Store in France; encryption limited to Apple's operating system needs no documents.
+- **Nothing proprietary.** libgit2's own SHA-1 and SHA-256 compute object names; they don't encrypt.
 - **What it's for:** protecting the writer's books on the way to the writer's own server.
 
 App Store Connect's questions follow from those answers. Apple's page "Complying with encryption export regulations" explains what each answer means. Once you know your answer, the key `ITSAppUsesNonExemptEncryption` can go into the app's Info.plist, with `ITSEncryptionExportComplianceCode` if Apple gives you one. Later builds then skip the question.
 
 ## Licences and the GPL
 
-- **Third-party licences:** all components built in allow distribution through TestFlight and the App Store. They are under MIT, BSD-3-Clause, Apache-2.0 and GPL-2.0 with the linking exception. libssh2 and Mbed TLS require their notices to ship with the app, which *Lizenzen* does.
+- **Third-party licences:** all components built in allow distribution through TestFlight and the App Store. They are under MIT, BSD and GPL-2.0 with the linking exception. Their notices ship with the app under *Lizenzen*.
 - **Zadur's own licence:** Zadur is GPL-3.0-or-later. As its sole copyright holder you may distribute it through Apple.
 - **One open point** from [mobile-spike.md](mobile-spike.md#licences): libgit2's merge code (`deps/xdiff`, from git) carries LGPL-2.1 headers, and libgit2's `COPYING` doesn't say whether its linking exception covers them. Other App Store apps ship libgit2. It's worth a look before a public release, less so for a test with your club.
 - **Outside contributions:** GPL code from other people is a different matter. By the Free Software Foundation's reading, the App Store's terms add restrictions the GPL forbids. So before accepting code from others, get their consent to App Store distribution, for example in a short contributor agreement.
@@ -88,7 +88,7 @@ App Store Connect's questions follow from those answers. Apple's page "Complying
 
 ### Notes for Apple's reviewers
 
-> No account is needed. Tap "Neues Buch …", enter a title and a name, and write. "Version sichern" saves a version, and "Verlauf" shows the history. Syncing is optional: it needs the writer's own git server (SSH or HTTPS), and the app works fully without one.
+> No account is needed. Tap "Neues Buch …", enter a title and a name, and write. "Version sichern" saves a version, and "Verlauf" shows the history. Syncing is optional: it needs the writer's own git server (HTTPS), and the app works fully without one.
 
 ### Privacy policy and support
 

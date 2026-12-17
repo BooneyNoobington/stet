@@ -34,17 +34,12 @@ enum LibGit2 {
     }
 }
 
-/// How this device logs in to the server. SSH keys come from memory (on iOS: the keychain),
-/// never from files in ~/.ssh, which iOS apps don't have.
+/// How this device logs in to the server over HTTP(S). There's no SSH: libgit2 is built without
+/// it, so the app's only encryption is Apple's (scripts/build-libgit2-ios.sh).
 struct GitCredentials {
-    /// SSH user when the address names none; HTTP user.
     var userName: String?
-    /// HTTP(S) password or access token.
+    /// Password or access token.
     var password: String?
-    /// OpenSSH or PEM private key text. libssh2 with mbedTLS reads RSA and ECDSA keys, not Ed25519.
-    var sshPrivateKey: String?
-    var sshPublicKey: String?
-    var sshPassphrase: String?
 }
 
 /// Who a version is by. iOS has no git config, so the app says it for every version.
@@ -67,46 +62,10 @@ struct Author: Equatable {
     static func fallback(_ name: String) -> Author { Author(name: name, email: placeholderEmail) ?? Author(name: "Zadur", email: placeholderEmail)! }
 }
 
-/// SSH host keys this device has met (trust on first use, like ssh's `accept-new`): a server
-/// whose key changed is refused. Stored as `host → SHA256:base64`, or `[host]:port` for a
-/// server on another port than 22, as ssh's known_hosts does: one machine may run several SSH
-/// servers, say its own and Gitea's.
-final class HostKeyStore {
-    let url: URL
-    private(set) var keys: [String: String]
-
-    init(url: URL) {
-        self.url = url
-        keys = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))) ?? [:]
-    }
-
-    /// True if `fingerprint` is the one stored for `host`, or `host` is new (then it is stored).
-    func trust(host: String, fingerprint: String) -> Bool {
-        if let known = keys[host] { return known == fingerprint }
-        replace(host: host, fingerprint: fingerprint)
-        return true
-    }
-
-    /// Takes `fingerprint` as `host`'s key from now on: after the writer accepted a key that
-    /// changed on purpose, say because the server was set up anew (`HostKeyChanged`).
-    func replace(host: String, fingerprint: String) {
-        keys[host] = fingerprint
-        try? JSONEncoder().encode(keys).write(to: url, options: .atomic)
-    }
-
-    /// How `host` is stored, for a connection to `address` (`ssh://git@host:2222/…`,
-    /// `git@host:…`).
-    static func name(of host: String, at address: String?) -> String {
-        guard let address, address.contains("://"), let port = URLComponents(string: address)?.port, port != 22 else { return host }
-        return "[\(host)]:\(port)"
-    }
-}
-
 /// State shared with libgit2's C callbacks during one network operation.
 final class RemoteContext {
     let credentials: GitCredentials
-    let hostKeys: HostKeyStore?
-    /// The server's address, for the port its host key belongs to.
+    /// The server's address, for the server's name in messages.
     var address: String?
     private(set) var credentialRequests = 0
     private var passwordsGiven = 0
@@ -115,16 +74,12 @@ final class RemoteContext {
     /// The host whose TLS certificate this device doesn't trust.
     private(set) var untrustedHost: String?
     private(set) var failure: String?
-    /// The server's SSH key isn't the one this device met before.
-    private(set) var changedHostKey: HostKeyChanged?
     private(set) var rejectedRefs: [String] = []
-    private(set) var hostKeyFingerprint: String?
     private(set) var receivedObjects = 0
     private(set) var receivedBytes = 0
 
-    init(credentials: GitCredentials = GitCredentials(), hostKeys: HostKeyStore? = nil) {
+    init(credentials: GitCredentials = GitCredentials()) {
         self.credentials = credentials
-        self.hostKeys = hostKeys
     }
 
     func install(_ callbacks: inout git_remote_callbacks) {
@@ -161,13 +116,6 @@ final class RemoteContext {
             failure = "Der Server hat die Anmeldung abgelehnt."
             return GIT_EAUTH.rawValue
         }
-        let user = userFromURL ?? credentials.userName ?? "git"
-        if allowed & GIT_CREDENTIAL_SSH_MEMORY.rawValue != 0, let key = credentials.sshPrivateKey {
-            return git_credential_ssh_key_memory_new(out, user, credentials.sshPublicKey, key, credentials.sshPassphrase)
-        }
-        if allowed & GIT_CREDENTIAL_USERNAME.rawValue != 0 {
-            return git_credential_username_new(out, user)
-        }
         if allowed & GIT_CREDENTIAL_USERPASS_PLAINTEXT.rawValue != 0 {
             // Asked again means refused: trying the same password again won't help.
             passwordsGiven += 1
@@ -185,22 +133,10 @@ final class RemoteContext {
         return GIT_PASSTHROUGH.rawValue
     }
 
+    /// TLS: SecureTransport has checked the chain against the device's trust store.
     private func checkCertificate(_ cert: UnsafeMutablePointer<git_cert>, valid: Bool, host: String) -> Int32 {
-        guard cert.pointee.cert_type == GIT_CERT_HOSTKEY_LIBSSH2 else {
-            // TLS: SecureTransport has checked the chain against the device's trust store.
-            if valid { return 0 }
-            untrustedHost = host
-            return GIT_ECERTIFICATE.rawValue
-        }
-        let hostKey = UnsafeMutableRawPointer(cert).assumingMemoryBound(to: git_cert_hostkey.self).pointee
-        guard hostKey.type.rawValue & GIT_CERT_SSH_SHA256.rawValue != 0 else { return GIT_PASSTHROUGH.rawValue }
-        let digest = withUnsafeBytes(of: hostKey.hash_sha256) { Data($0) }
-        let fingerprint = "SHA256:" + digest.base64EncodedString().replacingOccurrences(of: "=", with: "")
-        hostKeyFingerprint = fingerprint
-        guard let hostKeys else { return valid ? 0 : GIT_PASSTHROUGH.rawValue }
-        let server = HostKeyStore.name(of: host, at: address)
-        if hostKeys.trust(host: server, fingerprint: fingerprint) { return 0 }
-        changedHostKey = HostKeyChanged(server: server, known: hostKeys.keys[server] ?? "", offered: fingerprint)
+        if valid { return 0 }
+        untrustedHost = host
         return GIT_ECERTIFICATE.rawValue
     }
 
@@ -210,7 +146,6 @@ final class RemoteContext {
             throw LoginError(problem: loginProblem, server: address.flatMap(ServerLogins.server(of:))?.name ?? "Der Server")
         }
         if let untrustedHost { throw UntrustedCertificate(host: untrustedHost) }
-        if let changedHostKey { throw changedHostKey }
         let last = git_error_last().flatMap { $0.pointee.message.map { String(cString: $0) } } ?? ""
         let server = address.flatMap(ServerLogins.server(of:))?.name ?? "Der Server"
         if last.contains("status code: 403") { throw ServerRefusal.forbidden(server: server) }
@@ -474,6 +409,10 @@ final class GitRepository {
         git_reference_free(reference)
     }
 
+    func deleteReference(_ name: String) throws {
+        try LibGit2.check(git_reference_remove(pointer, name), "update-ref -d")
+    }
+
     // MARK: Saving versions
 
     /// Stages everything (`git add --all`) and commits. Returns the new commit's hash.
@@ -529,6 +468,21 @@ final class GitRepository {
         try context.check(code, "fetch")
     }
 
+    /// Fetches the branches at `address` into `<namespace>/*`, without making it the server and
+    /// without its milestones: to see what's there before using it (`MobileBook.changeServer`).
+    func peek(at address: String, into namespace: String, context: RemoteContext) throws {
+        var remote: OpaquePointer?
+        try LibGit2.check(git_remote_create_anonymous(&remote, pointer, address), "fetch")
+        defer { git_remote_free(remote) }
+        var options = git_fetch_options()
+        git_fetch_options_init(&options, UInt32(GIT_FETCH_OPTIONS_VERSION))
+        context.address = address
+        context.install(&options.callbacks)
+        options.download_tags = GIT_REMOTE_DOWNLOAD_TAGS_NONE
+        let code = withStrArray(["+refs/heads/*:\(namespace)/*"]) { git_remote_fetch(remote, $0, &options, nil) }
+        try context.check(code, "fetch")
+    }
+
     /// Versions `local` has that `upstream` hasn't, and the other way round.
     func aheadBehind(_ local: String, _ upstream: String) -> (ahead: Int, behind: Int)? {
         guard var ours = resolve(local), var theirs = resolve(upstream) else { return nil }
@@ -542,6 +496,11 @@ final class GitRepository {
         var remote: OpaquePointer?
         try LibGit2.check(git_remote_create(&remote, pointer, Self.remoteName, address), "remote add")
         git_remote_free(remote)
+    }
+
+    /// The server's new address; what was last seen there stays.
+    func setServerAddress(_ address: String) throws {
+        try LibGit2.check(git_remote_set_url(pointer, Self.remoteName, address), "remote set-url")
     }
 
     /// Forgets the server, and what was last seen there.

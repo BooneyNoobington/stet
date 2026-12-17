@@ -79,7 +79,7 @@ struct Notices: Equatable {
         return Notices(groups: groups.filter { !$0.components.isEmpty })
     }
 
-    /// "Mbed TLS (compiled into Zadur mobile) – Apache-2.0 OR …" → ("Mbed TLS", "Apache-2.0 OR …");
+    /// "libgit2 (compiled into Zadur mobile) – GPL-2.0 with …" → ("libgit2", "GPL-2.0 with …");
     /// "crelt 1.0.7 – MIT" → ("crelt 1.0.7", "MIT"); "libYAML (…) – MIT, https://…" → ("libYAML", "MIT").
     private static func split(_ heading: String) -> (name: String, licence: String) {
         let parts = heading.components(separatedBy: " – ")

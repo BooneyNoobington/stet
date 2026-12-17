@@ -64,7 +64,7 @@ final class MergeTests: XCTestCase {
     }
 
     private func undecided(_ book: MobileBook) throws -> ServerMerge? {
-        if case .undecided(let merge) = try book.sync(author: author, credentials: GitCredentials(), hostKeys: nil).integration { merge } else { nil }
+        if case .undecided(let merge) = try book.sync(author: author, credentials: GitCredentials()).integration { merge } else { nil }
     }
 
     func testComesOutAsOnTheMac() throws {
@@ -169,9 +169,9 @@ final class MergeTests: XCTestCase {
         let merge = try XCTUnwrap(undecided(fresh))
         XCTAssertNotEqual(try GitRepository.open(server).resolve("refs/heads/main")?.hex, fresh.repository.headCommit, "nothing sent before deciding")
         _ = try fresh.finish(merge, expected.decisions, author: author)
-        XCTAssertTrue(try fresh.push(credentials: GitCredentials(), hostKeys: nil))
+        XCTAssertTrue(try fresh.push(credentials: GitCredentials()))
         XCTAssertEqual(try GitRepository.open(server).resolve("refs/heads/main")?.hex, fresh.repository.headCommit)
-        let result = try fresh.sync(author: author, credentials: GitCredentials(), hostKeys: nil)
+        let result = try fresh.sync(author: author, credentials: GitCredentials())
         guard case .upToDate = result.integration else { return XCTFail("\(result.integration)") }
         XCTAssertFalse(result.pushed)
     }

@@ -2,12 +2,12 @@
 
 What comes next for the Mac app and for Zadur mobile (iPad and iPhone). The design and its reasons are in [docs/DESIGN.md](docs/DESIGN.md); the mobile app's state in detail is in [docs/mobile-spike.md](docs/mobile-spike.md).
 
-As of 2026-12-14.
+As of 2026-12-17.
 
 ## Where things stand
 
 - **Mac:** Zadur 1.1.0 is released. Versions and snapshots, experiments and milestones, comments and feedback, the wiki and scene facts, export, backups, server sync, signing and timestamps, statistics and the timeline are built. *Sichern unter* came after 1.1.0, and so did the start screen's shelf of covers, shared with Zadur mobile, and a book's licence, copyright statement and book pages (dedication, motto, foreword, afterword, acknowledgements; Crea §3.3–3.4).
-- **Mobile:** works, but isn't released. It runs in the simulator, on one real iPhone and, through TestFlight, on an iPad. A book starts on the device or comes from a git server, over SSH with a key or over HTTPS with a name and token. You write in the Mac's editor, at the text size iOS is set to, larger or smaller if you like. The library shows the books as covers on a shelf, with a drawn title page where a book has no cover. Versions, snapshots and a scene's history, scenes and chapters with their details (status, summary, facts), the wiki, comments and the spelling check all work. It's prepared for TestFlight. Syncing merges by the Mac's rules and asks where both sides changed the same passage. The Crea format, the merge rules, the wiki and the comments are the Mac's own code.
+- **Mobile:** works, but isn't released. It runs in the simulator, on one real iPhone and, through TestFlight, on an iPad. A book starts on the device or comes from a git server over HTTPS with a name and token (SSH was dropped on 2026-12-17, so that the app's only encryption is Apple's; a book that came over SSH asks for its HTTPS address). You write in the Mac's editor, at the text size iOS is set to, larger or smaller if you like. The library shows the books as covers on a shelf, with a drawn title page where a book has no cover. Versions, snapshots and a scene's history, scenes and chapters with their details (status, summary, facts), the wiki, comments and the spelling check all work. It's prepared for TestFlight. Syncing merges by the Mac's rules and asks where both sides changed the same passage. The Crea format, the merge rules, the wiki and the comments are the Mac's own code.
 
 ## Now
 
@@ -42,14 +42,15 @@ As of 2026-12-14.
 
 ## Later
 
-- **Mobile:** signing (sshsig with CryptoKit), timestamps, export, the feedback inbox (its Word import needs Pandoc), an SSH key in the Secure Enclave, Ed25519 keys.
+- **Mobile:** signing (sshsig with CryptoKit), timestamps, export, the feedback inbox (its Word import needs Pandoc). SSH again, if wanted, over Apple's SwiftNIO SSH (CryptoKit) as a libgit2 transport rather than libssh2: Ed25519 keys and a key in the Secure Enclave, and still no encryption but Apple's.
+- **Self-signed certificates:** a private Gitea without a certificate from a public authority can't be reached yet, short of installing its certificate as a profile. Trusting a server's certificate on first use, as SSH host keys were, with its fingerprint shown and a warning when it changes.
 - **Mac:** the wiki as a glossary appendix, version summaries by a local language model.
 - **Placeholder covers from the blurb:** Apple's Image Playground could draw a cover from what a book is about, on devices with Apple Intelligence (iPhone, iPad and Mac). The manifest has no blurb yet; one would be a new field in the Crea format, and the ePUB's description could use it too.
-- **HTTPS on the device:** libgit2 uses Apple's SecureTransport, which Apple deprecated. Check libgit2 2.0; otherwise use mbedTLS with a CA bundle, or a transport on `URLSession`.
+- **HTTPS on the device:** libgit2 uses Apple's SecureTransport, which Apple deprecated. Check libgit2 2.0; if it drops SecureTransport, a libgit2 transport on `URLSession` keeps the encryption Apple's (mbedTLS would bring back the French declaration).
 
 ## To decide
 
 - **App Store or only TestFlight** for Zadur mobile: a public app, or one for the writers' club.
-- **SSH or only HTTPS** for a public release of Zadur mobile. SSH needs libssh2 with Mbed TLS, encryption beyond Apple's own, so France asks for its encryption declaration (ANSSI); HTTPS goes through Apple's encryption. Keep SSH and leave France out of the app's availability, or sync only over HTTPS with a token (Gitea handles that well) and likely offer it in France too. Mainland China needs an ICP filing either way. Decide before the public release; TestFlight in Germany needs neither.
+- Mainland China needs an ICP filing for a public release of Zadur mobile. (SSH or only HTTPS was decided on 2026-12-17: only HTTPS, so France needs no encryption declaration.)
 - **Comment identity:** whether `@Name:` is enough, or comments need IDs to link feedback (DESIGN.md §18).
 - The other open questions are in DESIGN.md §18 and the open questions in docs/mobile-spike.md.

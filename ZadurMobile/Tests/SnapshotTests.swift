@@ -97,7 +97,7 @@ final class SnapshotTests: XCTestCase {
         try write("Eins.\n")
         let commit = try XCTUnwrap(try snapshot())
         // Connecting saves a version first, then sends: the snapshot goes along.
-        try book.connect(to: server.path, author: author, credentials: GitCredentials(), hostKeys: nil, device: device)
+        try book.connect(to: server.path, author: author, credentials: GitCredentials(), device: device)
         XCTAssertEqual(try GitRepository.open(server).resolve(ref)?.hex, commit)
     }
 }

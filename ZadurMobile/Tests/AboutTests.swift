@@ -7,8 +7,11 @@ final class AboutTests: XCTestCase {
     func testTheAppShipsItsLicencesWithoutTheMacsUpdater() throws {
         let notices = Notices.bundled
         let names = notices.groups.flatMap(\.components).map(\.name)
-        for needed in ["libgit2", "libssh2", "Mbed TLS", "Yams", "libYAML"] {
+        for needed in ["libgit2", "Yams", "libYAML"] {
             XCTAssertTrue(names.contains(needed), "\(needed) in \(names)")
+        }
+        for gone in ["libssh2", "Mbed TLS"] {
+            XCTAssertFalse(names.contains(gone), "\(gone): no SSH, so no encryption but Apple's")
         }
         XCTAssertTrue(names.contains { $0.hasPrefix("@codemirror/view ") }, "the editor's packages")
         XCTAssertFalse(names.contains { $0.contains("Sparkle") }, "Sparkle is only in the Mac app")
@@ -16,10 +19,9 @@ final class AboutTests: XCTestCase {
             XCTAssertFalse(component.text.isEmpty, component.name)
             XCTAssertFalse(component.text.contains("```"), component.name)
         }
-        XCTAssertEqual(notices.groups.first { $0.name == "libgit2" }?.components.map(\.name), ["libgit2", "libssh2", "Mbed TLS"])
-        let ssh = try XCTUnwrap(notices.groups.flatMap(\.components).first { $0.name == "libssh2" })
-        XCTAssertEqual(ssh.licence, "BSD-3-Clause")
-        XCTAssertTrue(ssh.text.contains("Redistributions in binary form"), "libssh2's notice itself")
+        XCTAssertEqual(notices.groups.first { $0.name == "libgit2" }?.components.map(\.name), ["libgit2"])
+        let git = try XCTUnwrap(notices.groups.flatMap(\.components).first { $0.name == "libgit2" })
+        XCTAssertTrue(git.text.contains("unlimited permission to link"), "libgit2's linking exception itself")
         XCTAssertTrue(Notices.zadurLicence.contains("GNU GENERAL PUBLIC LICENSE"))
     }
 

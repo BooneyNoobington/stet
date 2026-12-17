@@ -20,11 +20,13 @@
 
 **Update (2026-12-14):** prepared for TestFlight: Apple's privacy manifest, *Über Zadur* with the version and the licences, and `scripts/upload-testflight.sh`. What's left happens in App Store Connect, see [docs/testflight.md](testflight.md).
 
+**Update (2026-12-17):** HTTPS only, no SSH. libgit2 is built without libssh2 and Mbed TLS, so the app's only encryption is Apple's. An App Store release then needs no export documents, in France too (see [testflight.md](testflight.md#encryption)). A book that came over SSH asks for its HTTPS address at the next *Abgleichen*; touching and holding *Abgleichen* changes a book's server address at any time. The device's SSH key is removed from its keychain. See [Name and token (HTTPS)](#name-and-token-https).
+
 This is a spike, not a product: no experiments, feedback inbox or signing yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
 
 ## Run it
 
-Build libgit2 for iOS once (it needs `brew install cmake`; it downloads libgit2, libssh2 and mbedTLS, checked by SHA-256, and takes about 40 s):
+Build libgit2 for iOS once (it needs `brew install cmake`; it downloads libgit2, checked by SHA-256, and takes under a minute):
 
 ```bash
 scripts/build-libgit2-ios.sh
@@ -50,11 +52,7 @@ git clone --bare /tmp/zm/work/sample.crea /tmp/zm/repos/sample.crea && git -C /t
 ZadurMobile/TestServer/start-servers.sh /tmp/zm/repos
 ```
 
-The servers are `git://localhost:9418/<name>`, `http://localhost:8080/<name>` and `ssh://$USER@localhost:2222/<path to repos>/<name>`, and, once `ZadurMobile/TestServer/make-certificate.sh /tmp/zm/tls` has made a certificate, `https://localhost:8443/<name>` with a login like Gitea's (name `schreiber`, token `test-token-123`). The certificate's authority must be trusted in the simulator (`xcrun simctl keychain booted add-root-cert /tmp/zm/tls/authority.pem`); its private key is deleted right after, so it can't vouch for anything else. The SSH server is a user-level `sshd` with its own host keys. It accepts only the keys in `ssh/authorized_keys` next to the repositories folder (here `/tmp/zm/ssh`) and runs nothing but `git-shell`. The app shows its public key, and also writes it to `Documents/zadur-mobile.pub`. Then authorise the app's key:
-
-```bash
-cat "$(xcrun simctl get_app_container booted io.github.booneynoobington.zadur.mobile data)/Documents/zadur-mobile.pub" >> /tmp/zm/ssh/authorized_keys
-```
+The servers are `git://localhost:9418/<name>` and `http://localhost:8080/<name>`, and, once `ZadurMobile/TestServer/make-certificate.sh /tmp/zm/tls` has made a certificate, `https://localhost:8443/<name>` with a login like Gitea's (name `schreiber`, token `test-token-123`). The certificate's authority must be trusted in the simulator (`xcrun simctl keychain booted add-root-cert /tmp/zm/tls/authority.pem`); its private key is deleted right after, so it can't vouch for anything else.
 
 Timed runs: a fresh clone, opening, an edit, a version and a push, per address. The results go to the app's `Documents/spike-results.json`:
 
@@ -82,8 +80,8 @@ It builds the app, installs it on the one iPhone paired with this Mac that has D
 
 Use a throwaway copy of a book, not the manuscript: what `BookMaker sample <dir>` makes, or any Crea book, in a new private repository on the server. Then, in the app, tap *Buch vom Server laden …*:
 
-1. *SSH-Schlüssel dieses Geräts* › *Kopieren*, and add the key to the server (Gitea: Settings › SSH / GPG Keys). Universal Clipboard brings it to the Mac.
-2. Enter the repository's SSH address and tap *Laden*. If the server's SSH listens on another port than 22, write it as `ssh://git@server:2222/owner/book.git`; the short form `git@server:owner/book.git` always means port 22. If the server is in the home network, iOS asks first whether Zadur may reach devices there; allow it, and load again if the first try failed meanwhile.
+1. Make an access token on the server that may write to repositories (Gitea: Settings › Applications).
+2. Enter the repository's `https://` address, your name and the token, and tap *Laden*. If the server is in the home network, iOS asks first whether Zadur may reach devices there; allow it, and load again if the first try failed meanwhile.
 3. Say who writes (the suggestion comes from the book's last version).
 4. Change a scene, *Abgleichen*, and look at the version on the Mac. Then the other way round.
 5. *Verlauf* lists how long each step took, for real network numbers.
@@ -112,12 +110,13 @@ For such a book the sync button is *Mit Server verbinden*. It asks for the addre
 
 ## Name and token (HTTPS)
 
-For the writers' club, an SSH key is a hurdle: copy it from the phone, find the right page in Gitea, paste it there. So an `https://` address works with a name and a password, or better an access token (Gitea: Settings › Applications, with write access to repositories; a password doesn't work once two-factor login is on).
+Since 2026-12-17 this is the only way to a server besides `http://` and `git://` in the home network: SSH is gone, see the update at the top. For the writers' club an SSH key was a hurdle anyway: copy it from the phone, find the right page in Gitea, paste it there. An `https://` address works with a name and a password, or better an access token (Gitea: Settings › Applications, with write access to repositories; a password doesn't work once two-factor login is on).
 
-- **The server sheet** shows what the address needs: name and password/token for `https://` (and `http://`, with a warning that it goes unencrypted), the device's SSH key for `ssh://` or `git@server:…`. A login is kept in the app's keychain (an internet password per scheme, host and port, as git's credential helpers keep them) once the server has taken it, and filled in again for every book on that server.
+- **The server sheet** shows what the address needs: name and password/token for `https://` (and `http://`, with a warning that it goes unencrypted). For an SSH address (`ssh://` or `git@server:…`) it says that SSH doesn't work on the device and offers the same address with `https://`. A login is kept in the app's keychain (an internet password per scheme, host and port, as git's credential helpers keep them) once the server has taken it, and filled in again for every book on that server.
 - **When the server says no:** without a login, or with one it refuses (a revoked or expired token), *Abgleichen* opens a login sheet with the name filled in; *Anmelden und abgleichen* tries again and keeps the new login if it works. A refused password isn't tried again: libgit2 asks a second time, and the app answers that the server refused it.
 - **Plain messages** instead of git's: "will eine Anmeldung", "hat die Anmeldung abgelehnt", "erlaubt das diesem Konto nicht" (403: no write access), "kein Repository unter dieser Adresse" (404), and for an untrusted certificate what to do with a self-signed one (install it as a profile and trust it under Settings › General › About › Certificate Trust Settings).
-- **Certificates** are checked by SecureTransport against the device's trust store, as Safari does. A server with a certificate from a public authority (Let's Encrypt behind a reverse proxy, as Gitea is usually run) needs nothing. Trusting a self-signed certificate on first use, as SSH host keys are, is not built.
+- **Certificates** are checked by SecureTransport against the device's trust store, as Safari does. A server with a certificate from a public authority (Let's Encrypt behind a reverse proxy, as Gitea is usually run) needs nothing. Trusting a self-signed certificate on first use, as SSH host keys were, is not built yet.
+- **A new address for the server:** touch and hold *Abgleichen* › *Serveradresse ändern …*, and a book that came over SSH gets the sheet at its next *Abgleichen*, with the same address over `https://` suggested. The app first fetches from the new address into `refs/zadur/peek/*`, keeps the address only if the book's history meets what's there (`MobileBook.changeServer`), deletes the look either way, and then syncs. Tried in the simulator with a book whose address was set to `ssh://` and the HTTP test server.
 - **iOS's Passwords app** isn't offered the token: the field is marked as a one-time code, the usual way to keep iOS from asking to save a password that the app keeps itself.
 - Tried in the simulator against the HTTPS test server: untrusted certificate, no login, wrong token (refused after one try), right token (loaded, kept); sync with the kept login (fetch and push); a token changed on the server (login sheet, new token, sent); a new book connected to an empty repository over HTTPS with the kept login. Not tried against a real Gitea or on a device.
 
@@ -207,8 +206,8 @@ Two things about iOS met on the way:
 
 | Part | What it does |
 |---|---|
-| `scripts/build-libgit2-ios.sh` | libgit2 1.9.7, libssh2 1.11.1 (with mbedTLS 3.6.8) and SecureTransport for HTTPS, as static libraries for iOS devices (arm64) and the simulator (arm64, x86_64). It makes `ZadurMobile/Vendor/libgit2.xcframework` with a module map (`import Clibgit2`). The XCFramework isn't checked in |
-| `ZadurMobile/Sources/LibGit2.swift` | A thin Swift layer: clone, status, `add --all` + commit, fetch, fast-forward, merge in memory, push, log. Credentials come from memory, and SSH host keys are trusted on first use |
+| `scripts/build-libgit2-ios.sh` | libgit2 1.9.7 with SecureTransport for HTTPS and without SSH, as static libraries for iOS devices (arm64) and the simulator (arm64, x86_64). It makes `ZadurMobile/Vendor/libgit2.xcframework` with a module map (`import Clibgit2`). The XCFramework isn't checked in |
+| `ZadurMobile/Sources/LibGit2.swift` | A thin Swift layer: clone, status, `add --all` + commit, fetch, fast-forward, merge in memory, push, log. Name and password or token come from the keychain |
 | `ZadurMobile/Sources/MobileBook.swift` | The Mac's `Book` on libgit2: reading and writing scenes, changing the structure, and `saveVersion` with the same subject and trailers (a port of `Book.saveVersion`), plus a reduced sync (save → fetch → fast-forward or merge → push) |
 | `ZadurMobile/Sources/ServerMerge.swift`, `MergeView.swift` | Merging with the server's version, and the screen that asks the writer |
 | `ZadurMobile/Sources/WebEditor.swift` | The Mac's editor (`editor/`) in a web view: loading and reading a scene's text, settings, the format bar |
@@ -218,10 +217,9 @@ Two things about iOS met on the way:
 | `ZadurMobile/Sources/Spelling.swift` | The spelling check with iOS's dictionaries (`SpellChecker`), and the suggestions above the keyboard |
 | `ZadurMobile/Sources/DetailsViews.swift` | A scene's and a chapter's details (title, status, summary, facts), read and written by `MobileBook.details` / `applyDetails` |
 | `ZadurMobile/Sources/ServerLogin.swift` | Logins for HTTPS servers in the keychain, one per server; the server's refusals as plain messages |
-| `ZadurMobile/Sources/DeviceKey.swift` | The device's own SSH key (P-256), made on the device and kept in its keychain (`ThisDeviceOnly`, not synced) |
 | `ZadurMobile/Sources/LibraryViews.swift` | The library: the books as covers on shelves (a drawn title page where a book has none), the cover menu, the settings sheet |
 | `Zadur/Sources/Bookshelf.swift` | Shared with the Mac's start screen: the shelf, a book's cover or drawn title page, the cover pictures read for their place |
-| `ZadurMobile/Sources/Views.swift`, `AppModel.swift` | The books on the device, *Neues Buch*, *Buch vom Server laden* with address and public key, who writes, a book's cover; table of contents with word counts, where scenes and chapters are added, renamed, moved and deleted; the editor and its format bar; toolbar buttons *Version sichern*, *Abgleichen*, *Verlauf* |
+| `ZadurMobile/Sources/Views.swift`, `AppModel.swift` | The books on the device, *Neues Buch*, *Buch vom Server laden* and a new server address, who writes, a book's cover; table of contents with word counts, where scenes and chapters are added, renamed, moved and deleted; the editor and its format bar; toolbar buttons *Version sichern*, *Abgleichen*, *Verlauf* |
 | `Zadur-Icon-Kit/ZadurIcons.xcassets` | The app icon: the kit's plain z (`ZadurPlain`); the Mac has the z with the period (`AppIcon`) |
 | `scripts/run-on-iphone.sh`, `ZadurMobile/Signing.xcconfig` | Build, sign, install and start on a real device |
 | `scripts/upload-testflight.sh`, `ZadurMobile/Resources/PrivacyInfo.xcprivacy` | Build, sign and upload to App Store Connect for TestFlight; Apple's privacy manifest ([docs/testflight.md](testflight.md)) |
@@ -242,7 +240,7 @@ Each of these was tried in the simulator, and the Mac side was checked with the 
 - **Round trip.** In the app (by hand, over SSH), I edited „Am Steg“ and tapped *Version sichern*. The app saved a version with the subject `Bearbeitet: „Am Steg“ · +2 Wörter` and the trailers `Crea-Words: 190`, `Crea-Words-Delta: +2`, `Crea-Scenes: mdbce0`. *Abgleichen* sent it. `git log` on the bare repository shows it, `git fsck` is clean, and ZadurCore's `Git.Commit.trailers` reads the same values. Then ZadurCore changed the scene on the Mac and pushed. *Abgleichen* on the iPad fast-forwarded and showed the new text and word count.
 - **Merge.** Both sides saved a version on different scenes, then the iPad synced. libgit2 merged cleanly. The app made `Mit dem Server zusammengeführt` with `Crea-Words` and `Crea-Merged-From: origin/main <tip>`, as the Mac writes it, and pushed. The Mac sees the merge.
 - **Conflict.** Both sides changed the same passage, or one side deleted a scene the other went on writing: the app asks, see [Merging](#merging).
-- **SSH.** The device makes a P-256 key in its keychain and shows the public half to add to the server. libssh2 gets the key from memory, and the server logs `Accepted publickey … ECDSA`. The host key is stored on first use, per host and port as ssh's known_hosts does. If it changes later, the app stops and asks (*Anderer Schlüssel beim Server*): it shows the old and new fingerprints and says to accept only if the server was set up anew. *Neuen Schlüssel annehmen* replaces the key for that host and port only, notes it in *Verlauf* and repeats the sync; when loading or connecting, the writer taps the button again. Tried on 2026-12-14 with a throwaway sshd that got new host keys between a load and a sync.
+- **SSH** (until 2026-12-17). The device made a P-256 key in its keychain and shows the public half to add to the server. libssh2 gets the key from memory, and the server logs `Accepted publickey … ECDSA`. The host key is stored on first use, per host and port as ssh's known_hosts does. If it changes later, the app stops and asks (*Anderer Schlüssel beim Server*): it shows the old and new fingerprints and says to accept only if the server was set up anew. *Neuen Schlüssel annehmen* replaces the key for that host and port only, notes it in *Verlauf* and repeats the sync; when loading or connecting, the writer taps the button again. Tried on 2026-12-14 with a throwaway sshd that got new host keys between a load and a sync.
 - **File path:** works in the simulator only, because simulator apps can read the Mac's disk. On a device this would mean a folder from the Files app (security-scoped URL); that's untested and not a goal.
 - **HTTPS with a name and token** (2026-12-12): see [Name and token (HTTPS)](#name-and-token-https).
 
@@ -297,7 +295,7 @@ Two synthetic books made with ZadurCore: 3 parts, 30 chapters, 150 scenes, about
 | Yams | 0.47 MB |
 | the app's own Swift | 0.36 MB |
 
-The whole executable is 3.6 MB (2.7 MB stripped), and the whole `.app` zips to 1.3 MB. So libgit2 with SSH adds roughly 1.4 MB uncompressed, which is well under 1 MB in an App Store download. The static library in the XCFramework is bigger (4.1 MB for devices) because the linker drops what isn't used.
+The whole executable is 3.6 MB (2.7 MB stripped), and the whole `.app` zips to 1.3 MB. So libgit2 with SSH adds roughly 1.4 MB uncompressed, which is well under 1 MB in an App Store download. The static library in the XCFramework is bigger (4.1 MB for devices) because the linker drops what isn't used. Without SSH (since 2026-12-17) it is 2.5 MB, and mbedTLS and libssh2 no longer count.
 
 ## What ZadurCore can share
 
@@ -320,11 +318,7 @@ For a real app, split ZadurCore into a portable part (Crea format, scenes, manif
 
 ## Open questions
 
-- **SSH keys on iOS.** It works with one key per device, made on the device and kept in its keychain. The writer adds the public key to Gitea once per device, which is also more secure than copying the Mac's key. Limits:
-  - libssh2 with mbedTLS has **no Ed25519**, only RSA and ECDSA. Gitea and GitHub accept ECDSA. For Ed25519, libssh2 would need OpenSSL (larger, more to build).
-  - With mbedTLS, libssh2 can't derive the public key from an ECDSA private key, so the app passes both.
-  - Possible next step: a **Secure Enclave** key that never leaves the chip. libgit2's `git_credential_ssh_custom_new` takes a signing callback; this would need `libssh2.h` in the module map, and it is untested.
-  - The Mac's `ServerLogin`/`Keys` code can't be reused (file keychains, ssh-keygen).
+- **SSH** (dropped 2026-12-17). It worked with one P-256 key per device, made on the device and kept in its keychain. But libssh2 brings Mbed TLS's encryption, and with it France's declaration for an App Store release. To bring SSH back without that: Apple's SwiftNIO SSH, which uses CryptoKit, as a libgit2 transport (`git_transport_register`); it does Ed25519 and ECDSA keys, and a key in the Secure Enclave would be possible. Until then, HTTPS with a token.
 - **Where the working copy lives.** The spike keeps books in the app's own container (`Documents/Books`, visible in Files under *On My iPad › Zadur*). Recommendation: keep it there, not in iCloud Drive. iCloud syncs folders file by file and evicts files to save space ("Optimise Storage"), so a `.git` folder can break the way DESIGN.md warns about for Nextcloud on the Mac. The git server is the sync. The app container is in the device backup.
 - **Merges and conflicts** (solved 2026-12-11): see [Merging](#merging).
 - **Who wrote a version** (solved 2026-12-11). iOS has no git config, so the app has its own name and e-mail, asked for when a book is first open and suggested from the book's last version. Without them, versions fall back to the book's first author with `zadur@localhost`, as on a Mac without git config.
@@ -339,7 +333,7 @@ For a real app, split ZadurCore into a portable part (Crea format, scenes, manif
 - **libgit2**: GPL-2.0 with the *linking exception*. It may be linked into any program and that program distributed without GPL restrictions coming from libgit2, so the App Store is fine. Its bundled parts:
   - zlib (zlib licence), PCRE2 and wildmatch (BSD), llhttp, SHA-1 collision detection and ntlmclient (MIT; ntlmclient isn't compiled in).
   - `deps/xdiff` (diff and merge, from git) carries **LGPL-2.1-or-later** headers, and libgit2's `COPYING` doesn't say whether the linking exception covers it. Other App Store apps ship libgit2 (Working Copy, for example). It's worth a short look before shipping, but it doesn't look like a blocker. I'm not a lawyer.
-- **libssh2**: BSD-3-Clause. **mbedTLS**: Apache-2.0 or GPL-2.0-or-later; under Apache-2.0 it fits a GPL-3.0 app. **Yams**: MIT.
+- **Yams**: MIT. (libssh2, BSD-3-Clause, and mbedTLS, Apache-2.0, were in the app until 2026-12-17.)
 - **Zadur** itself is GPL-3.0 and the user holds the rights, so they can publish it in the App Store despite the App Store's terms. That only holds while they hold all the rights: contributions from others would need their permission (a CLA).
 - **Pandoc** is GPL without such an exception and **must not go into the iOS app**. iOS can't run programs anyway, so export on iOS needs another route.
-- Since 2026-12-14 `THIRD-PARTY-NOTICES.md` covers both apps: `scripts/third-party-notices.sh` adds libgit2's `COPYING` (with its bundled parts), libssh2's and Mbed TLS's licences. The phone shows them under *Über Zadur › Lizenzen*.
+- Since 2026-12-14 `THIRD-PARTY-NOTICES.md` covers both apps: `scripts/third-party-notices.sh` adds libgit2's `COPYING` (with its bundled parts). The phone shows them under *Über Zadur › Lizenzen*.

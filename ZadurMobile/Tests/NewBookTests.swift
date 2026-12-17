@@ -70,7 +70,7 @@ final class NewBookTests: XCTestCase {
         try write(book, "Es war der erste warme Tag. Noch nicht gesichert.\n")
         let server = try server()
 
-        try book.connect(to: server.path, author: author, credentials: GitCredentials(), hostKeys: nil)
+        try book.connect(to: server.path, author: author, credentials: GitCredentials())
         XCTAssertEqual(book.server, server.path)
         XCTAssertEqual(try book.repository.changedPaths(), [], "what wasn't saved went along")
         XCTAssertEqual(try GitRepository.open(server).resolve("refs/heads/main")?.hex, book.repository.headCommit)
@@ -78,22 +78,22 @@ final class NewBookTests: XCTestCase {
         XCTAssertEqual(try book.repository.log().count, 3)
 
         // From now on it syncs like a book that came from the server.
-        let result = try book.sync(author: author, credentials: GitCredentials(), hostKeys: nil)
+        let result = try book.sync(author: author, credentials: GitCredentials())
         guard case .upToDate = result.integration else { return XCTFail("\(result.integration)") }
         XCTAssertFalse(result.pushed)
         try write(book, "Es war der erste warme Tag. Später.\n")
-        XCTAssertTrue(try book.sync(author: author, credentials: GitCredentials(), hostKeys: nil).pushed)
+        XCTAssertTrue(try book.sync(author: author, credentials: GitCredentials()).pushed)
         XCTAssertEqual(try GitRepository.open(server).resolve("refs/heads/main")?.hex, book.repository.headCommit)
     }
 
     func testAServerWithAnotherBookIsRefused() throws {
         let server = try server()
-        try newBook("Erstes", title: "Erstes").connect(to: server.path, credentials: GitCredentials(), hostKeys: nil)
+        try newBook("Erstes", title: "Erstes").connect(to: server.path, credentials: GitCredentials())
         let other = try GitRepository.open(server).resolve("refs/heads/main")?.hex
 
         let book = try newBook("Zweites", title: "Zweites")
         let head = book.repository.headCommit
-        XCTAssertThrowsError(try book.connect(to: server.path, credentials: GitCredentials(), hostKeys: nil)) { error in
+        XCTAssertThrowsError(try book.connect(to: server.path, credentials: GitCredentials())) { error in
             XCTAssertEqual(error as? ConnectError, .notEmpty)
         }
         XCTAssertNil(book.server, "still only on this device")
@@ -102,13 +102,42 @@ final class NewBookTests: XCTestCase {
         XCTAssertEqual(try GitRepository.open(server).resolve("refs/heads/main")?.hex, other, "the server's book is untouched")
     }
 
+    /// A book that came over SSH goes on over HTTPS: the same book at another address.
+    func testTheServerGetsANewAddressOnlyWhereTheBookIs() throws {
+        let book = try newBook()
+        let old = try server("alt")
+        try book.connect(to: old.path, author: author, credentials: GitCredentials())
+        let moved = folder.appendingPathComponent("neu.git")
+        try FileManager.default.copyItem(at: old, to: moved)
+        let other = try server("anderes")
+        try newBook("Anderes", title: "Anderes").connect(to: other.path, credentials: GitCredentials())
+
+        for wrong in [other, try server("leer")] {
+            XCTAssertThrowsError(try book.changeServer(to: wrong.path, credentials: GitCredentials())) { error in
+                XCTAssertEqual(error as? ConnectError, .otherBook)
+            }
+            XCTAssertEqual(book.server, old.path, "the old address stays")
+        }
+        XCTAssertThrowsError(try book.changeServer(to: folder.appendingPathComponent("fehlt.git").path, credentials: GitCredentials()))
+        XCTAssertEqual(book.server, old.path)
+        XCTAssertEqual(book.repository.references(matching: "refs/zadur/*"), [], "nothing left of the look at the other servers")
+        XCTAssertEqual(book.repository.references(matching: "refs/tags/*"), [])
+
+        try write(book, "Am neuen Ort weitergeschrieben.")
+        try book.changeServer(to: moved.path, credentials: GitCredentials())
+        XCTAssertEqual(book.server, moved.path)
+        XCTAssertTrue(try book.sync(author: author, credentials: GitCredentials()).pushed)
+        XCTAssertEqual(try GitRepository.open(moved).resolve("refs/heads/main")?.hex, book.repository.headCommit)
+        XCTAssertNotEqual(try GitRepository.open(old).resolve("refs/heads/main")?.hex, book.repository.headCommit, "the old server is left alone")
+    }
+
     func testAServerThatCantBeReachedChangesNothing() throws {
         let book = try newBook()
-        XCTAssertThrowsError(try book.connect(to: folder.appendingPathComponent("fehlt.git").path, credentials: GitCredentials(), hostKeys: nil))
+        XCTAssertThrowsError(try book.connect(to: folder.appendingPathComponent("fehlt.git").path, credentials: GitCredentials()))
         XCTAssertNil(book.server)
         let server = try server()
-        try book.connect(to: server.path, credentials: GitCredentials(), hostKeys: nil)
-        XCTAssertThrowsError(try book.connect(to: server.path, credentials: GitCredentials(), hostKeys: nil)) { error in
+        try book.connect(to: server.path, credentials: GitCredentials())
+        XCTAssertThrowsError(try book.connect(to: server.path, credentials: GitCredentials())) { error in
             XCTAssertEqual(error as? ConnectError, .hasServer)
         }
     }

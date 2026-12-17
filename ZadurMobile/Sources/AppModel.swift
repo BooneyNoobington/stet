@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Security
 import SwiftUI
 import UIKit
 
@@ -52,6 +53,8 @@ enum ServerTask: Identifiable {
     case load
     /// Give the open book a server.
     case connect
+    /// Give the open book's server a new address.
+    case changeAddress
     var id: Self { self }
 }
 
@@ -72,7 +75,6 @@ final class AppModel {
             fillLogin()
         }
     }
-    var sshUser: String { didSet { UserDefaults.standard.set(sshUser, forKey: "sshUser") } }
     /// The server sheet's login, for an HTTPS address: filled from the keychain when this device
     /// has one for that server, and kept there once the server took it.
     var loginName = ""
@@ -141,6 +143,8 @@ final class AppModel {
     private(set) var bookTitle: String?
     /// False while the open book is only on this device.
     private(set) var hasServer = false
+    /// The open book's server, if it has one.
+    private(set) var serverAddress: String?
     private(set) var chapters: [ChapterRow] = []
     private(set) var totalWords = 0
     private(set) var versions: [GitRepository.Commit] = []
@@ -150,7 +154,6 @@ final class AppModel {
     private(set) var changingFiles = false
     /// Timings and events, newest first.
     private(set) var log: [String] = []
-    private(set) var publicKey = ""
     private(set) var localBooks: [LocalBook] = []
     var selectedSceneID: String?
     /// Goes up whenever the book is read again (after saving or syncing), so editors reload.
@@ -225,14 +228,22 @@ final class AppModel {
 
     init() {
         address = UserDefaults.standard.string(forKey: "address") ?? ""
-        sshUser = UserDefaults.standard.string(forKey: "sshUser") ?? ""
         authorName = UserDefaults.standard.string(forKey: "authorName") ?? ""
         authorEmail = UserDefaults.standard.string(forKey: "authorEmail") ?? ""
-        publicKey = (try? DeviceKey.load().publicOpenSSH) ?? ""
         try? FileManager.default.createDirectory(at: Self.booksFolder, withIntermediateDirectories: true)
-        // The public key as a file too, so it can be read from the Files app (and, in the simulator, from the Mac).
-        try? Data((publicKey + "\n").utf8).write(to: Self.documents.appendingPathComponent("zadur-mobile.pub"))
+        Self.removeSSHLeftovers()
         refreshLocalBooks()
+    }
+
+    /// Zadur mobile once synced over SSH, with a key made on the device; it no longer does
+    /// (scripts/build-libgit2-ios.sh). The key goes, so no key a server may still let in stays
+    /// unused on the device, and so do its public half in Files and the servers' host keys.
+    private static func removeSSHLeftovers() {
+        SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: "io.github.booneynoobington.zadur.mobile.ssh"] as CFDictionary)
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        for leftover in [documents.appendingPathComponent("zadur-mobile.pub"), support.appendingPathComponent("known_hosts.json")] {
+            try? FileManager.default.removeItem(at: leftover)
+        }
     }
 
     // MARK: Places
@@ -241,11 +252,6 @@ final class AppModel {
     /// The books' working copies: in the app's own container ("On My iPad › Zadur" in Files),
     /// not in iCloud Drive (see docs/mobile-spike.md).
     static var booksFolder: URL { documents.appendingPathComponent("Books", isDirectory: true) }
-    static var hostKeysURL: URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        return support.appendingPathComponent("known_hosts.json")
-    }
 
     static func bookName(for address: String) -> String {
         var name = address.split(whereSeparator: { $0 == "/" || $0 == ":" }).last.map(String.init) ?? "Buch"
@@ -326,15 +332,10 @@ final class AppModel {
     /// "iPhone" or "iPad", for "only on this iPhone".
     static var deviceName: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
 
-    /// How to log in at `address`: over HTTPS with `login` or the one kept for that server,
-    /// over SSH with this device's key.
+    /// How to log in at `address`: with `login`, or the one kept for that server.
     func credentials(for address: String, login: ServerLogin? = nil) -> GitCredentials {
-        if ServerLogins.server(of: address) != nil {
-            let login = login ?? ServerLogins.login(for: address)
-            return GitCredentials(userName: login?.name, password: login?.password)
-        }
-        let key = try? DeviceKey.load()
-        return GitCredentials(userName: sshUser.isEmpty ? nil : sshUser, sshPrivateKey: key?.privatePEM, sshPublicKey: key?.publicOpenSSH)
+        let login = login ?? ServerLogins.login(for: address)
+        return GitCredentials(userName: login?.name, password: login?.password)
     }
 
     /// The login typed in the server sheet, for an HTTPS address.
@@ -414,26 +415,6 @@ final class AppModel {
             status = error.localizedDescription
             isProblem = true
             record("\(label) fehlgeschlagen: \(error.localizedDescription)")
-            if let changed = error as? HostKeyChanged { changedHostKey = changed }
-        }
-    }
-
-    // MARK: A server's key that changed
-
-    /// Asked about in a dialog (`HostKeyAlert`): take the new key, or not.
-    var changedHostKey: HostKeyChanged?
-
-    /// The writer takes the server's new key: stored for that server from now on, then the
-    /// sync runs again. In the server sheet, the writer taps its button again.
-    func acceptChangedHostKey(_ changed: HostKeyChanged) async {
-        HostKeyStore(url: Self.hostKeysURL).replace(host: changed.server, fingerprint: changed.offered)
-        record("Neuer Schlüssel für \(changed.server) angenommen: \(changed.offered) (bisher \(changed.known))")
-        changedHostKey = nil
-        isProblem = false
-        switch serverTask {
-        case .load?: status = "Neuer Schlüssel gespeichert. Tippe noch einmal auf „Laden“."
-        case .connect?: status = "Neuer Schlüssel gespeichert. Tippe noch einmal auf „Verbinden und senden“."
-        case nil: await sync()
         }
     }
 
@@ -457,7 +438,6 @@ final class AppModel {
             let address = address.trimmingCharacters(in: .whitespacesAndNewlines), login = sheetLogin
             let credentials = credentials(for: address, login: login)
             let books = localBooks, folder = Self.booksFolder, name = Self.bookName(for: address)
-            let hostKeysURL = Self.hostKeysURL
             let existing = try await background {
                 books.first { (try? GitRepository.open($0.url))?.originAddress == address }?.url
             }
@@ -471,7 +451,7 @@ final class AppModel {
             let book = try await timed("Klonen \(name)") {
                 let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("laden-\(UUID().uuidString)", isDirectory: true)
                 defer { try? FileManager.default.removeItem(at: temporary) }
-                _ = try GitRepository.clone(from: address, to: temporary, context: RemoteContext(credentials: credentials, hostKeys: HostKeyStore(url: hostKeysURL)))
+                _ = try GitRepository.clone(from: address, to: temporary, context: RemoteContext(credentials: credentials))
                 guard (try? MobileBook(url: temporary)) != nil else { throw NotABook() }
                 let destination = Self.freeLocation(for: name, in: folder)
                 try FileManager.default.moveItem(at: temporary, to: destination)
@@ -502,15 +482,41 @@ final class AppModel {
         await persistEditor()
         await perform("Verbinden", keepsText: true) {
             let address = address.trimmingCharacters(in: .whitespacesAndNewlines), login = sheetLogin
-            let credentials = credentials(for: address, login: login), author = author, hostKeysURL = Self.hostKeysURL
+            let credentials = credentials(for: address, login: login), author = author
             try await timed("Mit Server verbinden") {
-                try book.connect(to: address, author: author, credentials: credentials, hostKeys: HostKeyStore(url: hostKeysURL))
+                try book.connect(to: address, author: author, credentials: credentials)
             }
             keep(login, for: address)
             serverTask = nil
             try await show(book)
             status = "Verbunden. Das Buch und seine ganze Geschichte sind jetzt auch auf dem Server."
         }
+    }
+
+    /// Gives the open book's server the address in `address` (`MobileBook.changeServer`), then
+    /// syncs.
+    func changeServer() async {
+        guard let book else { return }
+        await persistEditor()
+        var changed = false
+        await perform("Adresse ändern", keepsText: true) {
+            let address = address.trimmingCharacters(in: .whitespacesAndNewlines), login = sheetLogin
+            let credentials = credentials(for: address, login: login)
+            try await timed("Neue Serveradresse") { try book.changeServer(to: address, credentials: credentials) }
+            keep(login, for: address)
+            record("Neue Serveradresse: \(address)")
+            serverTask = nil
+            changed = true
+        }
+        if changed { await sync() }
+    }
+
+    /// Opens the server sheet to give the open book's server a new address: over HTTPS, for a
+    /// book that came over SSH, with the address it probably has there.
+    func askForNewAddress() {
+        guard let server = serverAddress else { return }
+        address = ServerSheet.isSSH(server) ? ServerSheet.httpsAddress(for: server) : server
+        serverTask = .changeAddress
     }
 
     /// Asks before deleting a book from this device (`deletion`), saying what isn't on the server.
@@ -569,6 +575,7 @@ final class AppModel {
         book = nil
         bookTitle = nil
         hasServer = false
+        serverAddress = nil
         chapters = []
         versions = []
         selectedSceneID = nil
@@ -588,6 +595,7 @@ final class AppModel {
         pushCommentAuthor()
         _ = editor  // the writing pane takes a moment to start: now, not when the first scene opens
         hasServer = book.server != nil
+        serverAddress = book.server
         chapters = rows
         totalWords = total
         self.versions = versions
@@ -1280,11 +1288,13 @@ final class AppModel {
         await persistEditor()
         // A book only on this device has nothing to sync with yet: it can get a server.
         guard hasServer, let address = book.server else { serverTask = .connect; return }
+        // Books that came over SSH need their HTTPS address first.
+        guard !ServerSheet.isSSH(address) else { askForNewAddress(); return }
         await perform("Abgleichen") {
-            let credentials = credentials(for: address, login: login), author = author, hostKeysURL = Self.hostKeysURL
+            let credentials = credentials(for: address, login: login), author = author
             let result: MobileBook.SyncResult
             do {
-                result = try await background { try book.sync(author: author, credentials: credentials, hostKeys: HostKeyStore(url: hostKeysURL)) }
+                result = try await background { try book.sync(author: author, credentials: credentials) }
             } catch let error as LoginError {
                 askForLogin(at: address, error.problem, given: login)
                 throw error
@@ -1342,7 +1352,7 @@ final class AppModel {
     func finishMerge() async {
         guard let book, let open = openMerge, open.openCount == 0 else { return }
         await perform("Zusammenführen") {
-            let author = author, credentials = credentials(for: book.server ?? ""), hostKeysURL = Self.hostKeysURL
+            let author = author, credentials = credentials(for: book.server ?? "")
             do {
                 _ = try await timed("Zusammenführen") { try book.finish(open.merge, open.decisions, author: author) }
             } catch MergeError.outdated {
@@ -1352,7 +1362,7 @@ final class AppModel {
             openMerge = nil
             try await show(book)
             do {
-                _ = try await timed("Senden") { try book.push(credentials: credentials, hostKeys: HostKeyStore(url: hostKeysURL)) }
+                _ = try await timed("Senden") { try book.push(credentials: credentials) }
             } catch {
                 throw NotSent(reason: error)
             }
@@ -1360,23 +1370,16 @@ final class AppModel {
         }
     }
 
-    func resetKey() {
-        DeviceKey.reset()
-        publicKey = (try? DeviceKey.load().publicOpenSSH) ?? ""
-        try? Data((publicKey + "\n").utf8).write(to: Self.documents.appendingPathComponent("zadur-mobile.pub"))
-    }
-
     // MARK: Automatic run (measurements)
 
     /// Launched with `-spikeSteps clone,open,edit,commit,push` (or `pull`, `sync`) and optionally
-    /// `-spikeAddress <url> -spikeUser <name>`: runs the steps and appends the timings to
+    /// `-spikeAddress <url>`: runs the steps and appends the timings to
     /// Documents/spike-results.json. See docs/mobile-spike.md. Only in the simulator (see
     /// ZadurMobileApp): `clone` replaces the book of that name.
     func runSpikeIfAsked() async {
         let defaults = UserDefaults.standard
         guard let steps = defaults.string(forKey: "spikeSteps")?.split(separator: ",").map(String.init) else { return }
         if let address = defaults.string(forKey: "spikeAddress") { self.address = address }
-        if let user = defaults.string(forKey: "spikeUser") { sshUser = user }
         var results: [String: Any] = ["address": address, "libgit2": LibGit2.version, "started": ISO8601DateFormatter().string(from: Date())]
         var timings: [String: Double] = [:]
         func measure<T>(_ step: String, _ work: @escaping () throws -> T) async throws -> T {
@@ -1392,7 +1395,6 @@ final class AppModel {
         }
         do {
             let credentials = credentials(for: address)
-            let hostKeys = HostKeyStore(url: Self.hostKeysURL)
             let destination = Self.booksFolder.appendingPathComponent(Self.bookName(for: address))
             let address = address
             var book: MobileBook? = try? MobileBook(url: destination)
@@ -1401,13 +1403,12 @@ final class AppModel {
                 case "clone":
                     book = nil
                     try? FileManager.default.removeItem(at: destination)
-                    let context = RemoteContext(credentials: credentials, hostKeys: hostKeys)
+                    let context = RemoteContext(credentials: credentials)
                     book = try await measure("clone") {
                         try MobileBook(url: destination, repository: GitRepository.clone(from: address, to: destination, context: context))
                     }
                     results["receivedBytes"] = context.receivedBytes
                     results["receivedObjects"] = context.receivedObjects
-                    if let fingerprint = context.hostKeyFingerprint { results["hostKey"] = fingerprint }
                 case "open":
                     book = try await measure("openRepository") { try MobileBook(url: destination) }
                     let opened = book!
@@ -1431,11 +1432,11 @@ final class AppModel {
                 case "push":
                     let opened = try book.orThrow()
                     let branch = opened.repository.currentBranch ?? "main"
-                    let context = RemoteContext(credentials: credentials, hostKeys: hostKeys)
+                    let context = RemoteContext(credentials: credentials)
                     try await measure("push") { try opened.repository.push(["refs/heads/\(branch):refs/heads/\(branch)"], context: context) }
                 case "pull":
                     let opened = try book.orThrow()
-                    let context = RemoteContext(credentials: credentials, hostKeys: hostKeys)
+                    let context = RemoteContext(credentials: credentials)
                     try await measure("fetch") { try opened.repository.fetch(context: context) }
                     let integration = try await measure("integrate") {
                         try opened.integrate()
@@ -1446,7 +1447,7 @@ final class AppModel {
                     results["firstSceneEnding"] = String((try opened.readScene(id)).body.suffix(160))
                 case "sync":
                     let opened = try book.orThrow()
-                    let result = try await background { try opened.sync(credentials: credentials, hostKeys: hostKeys) }
+                    let result = try await background { try opened.sync(credentials: credentials) }
                     for (label, seconds) in result.timings { timings["sync." + label] = seconds }
                     results["integration"] = "\(result.integration)"
                     results["pushed"] = result.pushed

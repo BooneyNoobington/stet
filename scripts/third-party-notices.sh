@@ -1,7 +1,7 @@
 #!/bin/bash
 # Writes THIRD-PARTY-NOTICES.md: the licenses of everything built into Zadur.app and Zadur mobile
 # (the editor's npm packages without dev tools, Yams and the libYAML it contains, Sparkle on the
-# Mac, libgit2 with libssh2 and Mbed TLS on the phone). Both apps ship the file.
+# Mac, libgit2 on the phone). Both apps ship the file.
 # Run after changing dependencies: scripts/third-party-notices.sh
 set -euo pipefail
 
@@ -13,12 +13,10 @@ LIBYAML_LICENSE="${LIBYAML_LICENSE:-$(ls /opt/homebrew/Cellar/libyaml/*/License 
 # The phone's git library: versions as pinned in build-libgit2-ios.sh, sources as it unpacked them.
 version() { sed -n "s/^$1_VERSION=//p" scripts/build-libgit2-ios.sh; }
 LIBGIT2="build/libgit2-ios/src/libgit2-$(version LIBGIT2)"
-LIBSSH2="build/libgit2-ios/src/libssh2-$(version LIBSSH2)"
-MBEDTLS="build/libgit2-ios/src/mbedtls-$(version MBEDTLS)"
 
 [[ -d editor/node_modules ]] || (cd editor && npm ci --silent)
 [[ -f "$YAMS/LICENSE" ]] || swift package --package-path ZadurCore resolve
-[[ -f "$LIBGIT2/COPYING" && -f "$LIBSSH2/COPYING" && -f "$MBEDTLS/LICENSE" ]] || ./scripts/build-libgit2-ios.sh
+[[ -f "$LIBGIT2/COPYING" ]] || ./scripts/build-libgit2-ios.sh
 
 {
   echo "# Third-party notices"
@@ -75,22 +73,6 @@ MBEDTLS="build/libgit2-ios/src/mbedtls-$(version MBEDTLS)"
   echo
   echo '```'
   cat "$LIBGIT2/COPYING"
-  echo '```'
-  echo
-  echo "### libssh2 (compiled into Zadur mobile) – BSD-3-Clause"
-  echo
-  echo "$(version LIBSSH2), https://libssh2.org"
-  echo
-  echo '```'
-  cat "$LIBSSH2/COPYING"
-  echo '```'
-  echo
-  echo "### Mbed TLS (compiled into Zadur mobile) – Apache-2.0 OR GPL-2.0-or-later, used under Apache-2.0"
-  echo
-  echo "$(version MBEDTLS), https://www.trustedfirmware.org/projects/mbed-tls/"
-  echo
-  echo '```'
-  cat "$MBEDTLS/LICENSE"
   echo '```'
 } > "$OUT"
 echo "✓ $OUT"
