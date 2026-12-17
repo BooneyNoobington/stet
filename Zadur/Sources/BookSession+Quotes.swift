@@ -26,7 +26,7 @@ extension BookSession {
         let style = manifest.quoteStyle
         var marks = 0
         var scenes = 0
-        for id in manifest.sceneIDs + unplacedSceneIDs {
+        for id in textOrder {
             guard let text = await sceneText(id) else { continue }
             let changes = Typography.changes(from: text, to: Typography.quotes(text, style: style))
             if changes > 0 {
@@ -50,7 +50,7 @@ extension BookSession {
         await persistAndSnapshot()
         var marks = 0
         var scenes = 0
-        for id in manifest.sceneIDs + unplacedSceneIDs {
+        for id in textOrder {
             if id == selectedSceneID {
                 guard let text = try? await editor.text() else { continue }
                 let converted = Typography.quotes(text, style: style)

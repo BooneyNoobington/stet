@@ -55,7 +55,15 @@ private struct DetailsForm: View {
     var body: some View {
         Form {
             if let scene = session.currentScene {
-                Section("Szene") {
+                Section(session.manifest.page(scene.id) == nil ? "Szene" : "Buchseite") {
+                    if let page = session.manifest.page(scene.id) {
+                        Picker("Art", selection: Binding(get: { page.pageKind }, set: { session.setPageKind($0, of: scene.id) })) {
+                            ForEach(PageKind.allCases) { Text($0.label).tag($0) }
+                        }
+                        .help(page.pageKind.hasHeading
+                              ? "Steht mit dem Titel als Überschrift vor oder nach der Geschichte. Zählt nicht zu den Wörtern des Buchs."
+                              : "Steht ohne Überschrift auf einer eigenen Seite, im Buch auf einer rechten. Der Titel ist nur für die Seitenleiste.")
+                    }
                     TextField("Titel", text: Binding(
                         get: { scene.title ?? "" },
                         set: { value in session.updateCurrentScene { $0.title = value } }
@@ -67,45 +75,50 @@ private struct DetailsForm: View {
                         Text("–").tag(SceneStatus?.none)
                         ForEach(SceneStatus.allCases) { Text($0.label).tag(SceneStatus?.some($0)) }
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Zusammenfassung").font(.caption).foregroundStyle(.secondary)
-                        TextEditor(text: Binding(
-                            get: { scene.synopsis ?? "" },
-                            set: { value in session.updateCurrentScene { $0.synopsis = value } }
-                        ))
-                        .font(.body)
-                        .frame(minHeight: 70)
-                        .scrollContentBackground(.hidden)
-                    }
-                }
-                Section("Fakten") {
-                    ForEach(session.factRows(for: scene)) { fact in
-                        HStack {
-                            TextField(fact.key, text: Binding(
-                                get: { fact.value },
-                                set: { session.setFact(fact.key, to: $0) }
-                            ), prompt: Text(session.inheritedFact(fact.key, forScene: scene.id) ?? "–"))
-                            .help(session.inheritedFact(fact.key, forScene: scene.id).map { "Leer gelassen gilt „\($0)“ vom Kapitel oder Teil." } ?? "")
-                            if let entry = session.wikiEntry(for: fact) {
-                                Button { AppModel.shared.openWiki(entry.id) } label: { Image(systemName: "text.book.closed") }
-                                    .buttonStyle(.borderless)
-                                    .help("„\(entry.title)“ im Wiki öffnen")
-                            }
+                    // A book page has no summary and no facts: it isn't part of the story.
+                    if session.manifest.page(scene.id) == nil {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Zusammenfassung").font(.caption).foregroundStyle(.secondary)
+                            TextEditor(text: Binding(
+                                get: { scene.synopsis ?? "" },
+                                set: { value in session.updateCurrentScene { $0.synopsis = value } }
+                            ))
+                            .font(.body)
+                            .frame(minHeight: 70)
+                            .scrollContentBackground(.hidden)
                         }
                     }
-                    Button("Feld hinzufügen …") { addingFact = true }
-                        .controlSize(.small)
                 }
-                .alert("Neues Feld für diese Szene", isPresented: $addingFact) {
-                    TextField("Name", text: $newFactKey)
-                    Button("Hinzufügen") {
-                        let key = newFactKey.trimmingCharacters(in: .whitespaces)
-                        if !key.isEmpty { session.setFact(key, to: "…") }
-                        newFactKey = ""
+                if session.manifest.page(scene.id) == nil {
+                    Section("Fakten") {
+                        ForEach(session.factRows(for: scene)) { fact in
+                            HStack {
+                                TextField(fact.key, text: Binding(
+                                    get: { fact.value },
+                                    set: { session.setFact(fact.key, to: $0) }
+                                ), prompt: Text(session.inheritedFact(fact.key, forScene: scene.id) ?? "–"))
+                                .help(session.inheritedFact(fact.key, forScene: scene.id).map { "Leer gelassen gilt „\($0)“ vom Kapitel oder Teil." } ?? "")
+                                if let entry = session.wikiEntry(for: fact) {
+                                    Button { AppModel.shared.openWiki(entry.id) } label: { Image(systemName: "text.book.closed") }
+                                        .buttonStyle(.borderless)
+                                        .help("„\(entry.title)“ im Wiki öffnen")
+                                }
+                            }
+                        }
+                        Button("Feld hinzufügen …") { addingFact = true }
+                            .controlSize(.small)
                     }
-                    Button("Abbrechen", role: .cancel) { newFactKey = "" }
-                } message: {
-                    Text("Felder für alle Szenen legst du unten beim Buch fest.")
+                    .alert("Neues Feld für diese Szene", isPresented: $addingFact) {
+                        TextField("Name", text: $newFactKey)
+                        Button("Hinzufügen") {
+                            let key = newFactKey.trimmingCharacters(in: .whitespaces)
+                            if !key.isEmpty { session.setFact(key, to: "…") }
+                            newFactKey = ""
+                        }
+                        Button("Abbrechen", role: .cancel) { newFactKey = "" }
+                    } message: {
+                        Text("Felder für alle Szenen legst du unten beim Buch fest.")
+                    }
                 }
                 if let chapter = session.manifest.chapter(containing: scene.id) {
                     Section {
@@ -156,6 +169,28 @@ private struct DetailsForm: View {
                     ForEach(QuoteStyle.allCases) { Text($0.label).tag($0) }
                 }
                 .help("Getippte \" und ' werden zu diesen Zeichen, und Exporte setzen sie ebenso. Vorhandene gleicht „Buch > Anführungszeichen angleichen …“ an.")
+                // Closed: the short name; open: what each licence allows.
+                LabeledContent("Lizenz") {
+                    Menu(BookLicense.label(session.manifest.license)) {
+                        licenseItem(nil, BookLicense.label(nil))
+                        Divider()
+                        ForEach(BookLicense.known) { license in
+                            licenseItem(license.id, "\(license.short) – \(license.german)")
+                        }
+                        if let other = session.manifest.license, BookLicense.known(other) == nil {
+                            Divider()
+                            licenseItem(other, other)
+                        }
+                    }
+                    .fixedSize()
+                }
+                .help("Was andere mit dem Buch tun dürfen. Ohne Lizenz behältst du alle Rechte; Exporte schreiben dann „Alle Rechte vorbehalten“. Creative-Commons-Lizenzen erklärt creativecommons.org.")
+                TextField("Rechte", text: Binding(
+                    get: { session.manifest.rights ?? "" },
+                    set: { value in session.updateBook { $0.rights = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : value } }
+                ), prompt: Text(session.manifest.rightsStatement(fallbackYear: Calendar.current.component(.year, from: Date()))), axis: .vertical)
+                .lineLimit(1...4)
+                .help("Der Copyright-Vermerk im Impressum, Wort für Wort, gern über mehrere Zeilen (etwa für das Titelbild). Leer: „© Jahr Autor:in“.")
                 LabeledContent("Titelbild") { CoverControl(session: session) }
                 LabeledContent("Wörter", value: session.totalWords.formatted())
                 TextField("Fakten-Felder", text: Binding(
@@ -191,6 +226,17 @@ private struct DetailsForm: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+extension DetailsForm {
+    @ViewBuilder
+    func licenseItem(_ id: String?, _ title: String) -> some View {
+        Button {
+            session.updateBook { $0.license = id }
+        } label: {
+            if session.manifest.license == id { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
     }
 }
 

@@ -112,7 +112,7 @@ final class FindController: ObservableObject {
         }
         let caseSensitive = showsReplace
         var found: [Match] = []
-        for id in session.manifest.sceneIDs + session.unplacedSceneIDs {
+        for id in session.textOrder {
             let text = id == session.selectedSceneID
                 ? ((try? await session.editor.text()) ?? "")
                 : ((try? session.book.readScene(id).body) ?? "")
@@ -158,7 +158,7 @@ final class FindController: ObservableObject {
             index = (current + (forward ? 1 : matches.count - 1)) % matches.count
         } else {
             // Nothing in this scene: the next scene with a match, in reading order (and round).
-            let order = session.manifest.sceneIDs + session.unplacedSceneIDs
+            let order = session.textOrder
             let here = order.firstIndex(of: session.selectedSceneID ?? "") ?? -1
             let position = { (match: Match) in order.firstIndex(of: match.sceneID) ?? 0 }
             if forward {
@@ -174,7 +174,7 @@ final class FindController: ObservableObject {
         guard let session, matches.indices.contains(index) else { return }
         let match = matches[index]
         // The scene was deleted meanwhile: search again instead of jumping into nothing.
-        guard (session.manifest.sceneIDs + session.unplacedSceneIDs).contains(match.sceneID) else {
+        guard session.textOrder.contains(match.sceneID) else {
             await search(reveal: true)
             return
         }

@@ -354,6 +354,10 @@ final class MergeHelperTests: XCTestCase {
         m.factFields = [name]
         m.words = [name]
         m.wordGoal = goal
+        m.license = name
+        m.rights = name
+        m.front = [BookPage(.dedication, sceneID: "f-" + name)]
+        m.back = [BookPage(.afterword, sceneID: "b-" + name)]
         m.unknown = (try? Manifest.parse("title: x\nneu: \(name)"))?.unknown ?? []
         return m
     }
@@ -373,7 +377,8 @@ final class MergeHelperTests: XCTestCase {
     func testSettingsWithoutACommonAncestor() {
         let ours = manifest("Hier", year: 2, quotes: .de, goal: 1), theirs = manifest("Dort", year: 1, quotes: .en, goal: 2)
         let bare = Manifest(title: "Hier", authors: [], language: "Hier", structure: ours.structure)
-        func settings(_ m: Manifest) -> Manifest { var m = m; m.structure = []; m.words = nil; return m }
+        // Book pages are merged like the structure: both sides' are kept.
+        func settings(_ m: Manifest) -> Manifest { var m = m; m.structure = []; m.words = nil; m.front = []; m.back = []; return m }
         XCTAssertEqual(settings(Manifest.merge(base: nil, ours: ours, theirs: theirs)), settings(ours), "the main version's")
         XCTAssertEqual(settings(Manifest.merge(base: nil, ours: ours, theirs: bare)), settings(ours), "nothing lost")
         XCTAssertEqual(settings(Manifest.merge(base: nil, ours: bare, theirs: ours)), settings(ours), "nothing lost")

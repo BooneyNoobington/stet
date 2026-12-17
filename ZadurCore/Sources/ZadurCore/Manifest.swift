@@ -13,6 +13,11 @@ public struct Manifest: Equatable {
     /// The book's quotation marks, if chosen (nil: by language, see `quoteStyle`).
     public var quotes: QuoteStyle?
     public var year: Int?
+    /// What others may do with the book: an SPDX license expression (`CC-BY-SA-4.0`). nil: no
+    /// licence, all rights reserved (Crea §3.3).
+    public var license: String?
+    /// The copyright statement for the imprint, word for word; nil: "© year authors".
+    public var rights: String?
     public var cover: String?
     public var epubCSS: String?
     /// The quick-fact fields of scenes (nil: the defaults).
@@ -21,7 +26,10 @@ public struct Manifest: Equatable {
     public var words: [String]?
     /// Words the book should reach (the writer's goal), if set.
     public var wordGoal: Int?
+    /// Book pages before the story (dedication, motto, foreword …) and after it (Crea §3.4).
+    public var front: [BookPage] = []
     public var structure: [StructureNode]
+    public var back: [BookPage] = []
     /// Top-level keys Zadur doesn't know (written by a newer version); preserved as is.
     public var unknown: [UnknownKey] = []
 
@@ -40,6 +48,67 @@ public struct Manifest: Equatable {
         public var key: String
         public var value: Node
     }
+}
+
+/// A page of the book outside the story: a scene listed in `front` or `back` instead of a chapter.
+public struct BookPage: Equatable, Identifiable {
+    /// The kind as written; one Zadur doesn't know reads as `.page` and is kept as it is.
+    public var kind: String
+    public var sceneID: String
+    public var id: String { sceneID }
+
+    public init(_ kind: PageKind, sceneID: String) {
+        self.kind = kind.rawValue
+        self.sceneID = sceneID
+    }
+
+    init(kind: String, sceneID: String) {
+        self.kind = kind
+        self.sceneID = sceneID
+    }
+
+    public var pageKind: PageKind { PageKind(rawValue: kind) ?? .page }
+}
+
+public enum PageKind: String, CaseIterable, Identifiable {
+    case dedication, epigraph, foreword, afterword, acknowledgements, page
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .dedication: "Widmung"
+        case .epigraph: "Motto"
+        case .foreword: "Vorwort"
+        case .afterword: "Nachwort"
+        case .acknowledgements: "Danksagung"
+        case .page: "Weitere Seite"
+        }
+    }
+
+    /// The page's title in a new book page, and its heading when the scene has none.
+    public func title(language: String) -> String {
+        guard language.lowercased().hasPrefix("en") else {
+            return self == .page ? "Seite" : label
+        }
+        switch self {
+        case .dedication: return "Dedication"
+        case .epigraph: return "Epigraph"
+        case .foreword: return "Foreword"
+        case .afterword: return "Afterword"
+        case .acknowledgements: return "Acknowledgements"
+        case .page: return "Page"
+        }
+    }
+
+    /// Dedication and motto stand on a page of their own, without a heading.
+    public var hasHeading: Bool { self != .dedication && self != .epigraph }
+
+    /// Where a new page of this kind goes.
+    public var belongsInFront: Bool { self == .dedication || self == .epigraph || self == .foreword }
+
+    /// The usual order: dedication, motto, foreword … afterword, acknowledgements.
+    var rank: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 }
 
 public enum StructureNode: Equatable {
@@ -103,8 +172,15 @@ extension Manifest {
     /// All scene IDs in reading order.
     public var sceneIDs: [String] { chapters.flatMap(\.sceneIDs) }
 
+    /// The scenes that are book pages, front first.
+    public var pageSceneIDs: [String] { (front + back).map(\.sceneID) }
+
+    public func page(_ sceneID: String) -> BookPage? {
+        (front + back).first { $0.sceneID == sceneID }
+    }
+
     public var allIDs: Set<String> {
-        var ids = Set(sceneIDs)
+        var ids = Set(sceneIDs).union(pageSceneIDs)
         for node in structure {
             switch node {
             case .chapter(let chapter): ids.insert(chapter.id)
@@ -145,10 +221,44 @@ extension Manifest {
     }
 
     /// Removes a scene from whichever chapter holds it.
+    /// Takes a scene out of its chapter, or out of the book pages.
     public mutating func removeScene(_ sceneID: String) {
         for chapter in chapters where chapter.sceneIDs.contains(sceneID) {
             updateChapter(chapter.id) { $0.sceneIDs.removeAll { $0 == sceneID } }
         }
+        front.removeAll { $0.sceneID == sceneID }
+        back.removeAll { $0.sceneID == sceneID }
+    }
+
+    // MARK: Book pages
+
+    /// Adds a book page: in front or at the back as `kind` belongs, in the usual order.
+    public mutating func insertPage(_ page: BookPage, inFront: Bool? = nil) {
+        removeScene(page.sceneID)
+        let front = inFront ?? page.pageKind.belongsInFront
+        var list = front ? self.front : back
+        let index = list.firstIndex { $0.pageKind.rank > page.pageKind.rank } ?? list.endIndex
+        list.insert(page, at: index)
+        if front { self.front = list } else { back = list }
+    }
+
+    /// Moves a page one place up or down (`offset` -1 or 1). Down from the front's last place it
+    /// goes behind the story, up from the back's first place before it.
+    public mutating func movePage(_ sceneID: String, by offset: Int) {
+        if let i = front.firstIndex(where: { $0.sceneID == sceneID }) {
+            let target = i + offset
+            if target >= front.count { back.insert(front.remove(at: i), at: 0) }
+            else if target >= 0 { front.swapAt(i, target) }
+        } else if let i = back.firstIndex(where: { $0.sceneID == sceneID }) {
+            let target = i + offset
+            if target < 0 { front.append(back.remove(at: i)) }
+            else if target < back.count { back.swapAt(i, target) }
+        }
+    }
+
+    public mutating func setPageKind(_ kind: PageKind, of sceneID: String) {
+        if let i = front.firstIndex(where: { $0.sceneID == sceneID }) { front[i].kind = kind.rawValue }
+        if let i = back.firstIndex(where: { $0.sceneID == sceneID }) { back[i].kind = kind.rawValue }
     }
 
     /// Moves a scene into `chapterID` at `index` (clamped).
@@ -302,15 +412,32 @@ extension Manifest {
         manifest.factFields = map["factFields"]?.sequence?.compactMap(\.string)
         manifest.words = map["words"]?.sequence?.compactMap(\.string)
         manifest.wordGoal = map["wordGoal"]?.int
+        manifest.license = map["license"]?.string.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        manifest.rights = map["rights"]?.string
         manifest.structure = try (map["structure"]?.sequence ?? []).map(Self.parseNode)
+        manifest.front = Self.parsePages(map["front"])
+        manifest.back = Self.parsePages(map["back"])
+        // A scene is in one place only: a chapter wins over a book page, the front over the back.
+        let story = Set(manifest.sceneIDs)
+        manifest.front = manifest.front.filter { !story.contains($0.sceneID) }
+        let inFront = Set(manifest.front.map(\.sceneID))
+        manifest.back = manifest.back.filter { !story.contains($0.sceneID) && !inFront.contains($0.sceneID) }
 
-        let known: Set<String> = ["format", "title", "authors", "author", "language", "quotes", "year", "cover", "epubCSS", "factFields", "words", "wordGoal", "structure"]
+        let known: Set<String> = ["format", "title", "authors", "author", "language", "quotes", "year", "license", "rights", "cover", "epubCSS", "factFields", "words", "wordGoal", "front", "structure", "back"]
         for (key, value) in map {
             if let name = key.string, !known.contains(name) {
                 manifest.unknown.append(UnknownKey(key: name, value: value))
             }
         }
         return manifest
+    }
+
+    private static func parsePages(_ node: Node?) -> [BookPage] {
+        var seen = Set<String>()
+        return (node?.sequence ?? []).compactMap { entry in
+            guard let map = entry.mapping, let id = map["scene"]?.string, seen.insert(id).inserted else { return nil }
+            return BookPage(kind: map["page"]?.string ?? PageKind.page.rawValue, sceneID: id)
+        }
     }
 
     private static func stringList(_ node: Node?) -> [String] {
@@ -345,14 +472,22 @@ extension Manifest {
         ]
         if let quotes { pairs.append(("quotes", Node(quotes.rawValue))) }
         if let year { pairs.append(("year", Node(String(year)))) }
+        if let license { pairs.append(("license", Node(license))) }
+        if let rights { pairs.append(("rights", Node(rights, Tag(.str), rights.contains("\n") ? .literal : .doubleQuoted))) }
         if let cover { pairs.append(("cover", Node(cover))) }
         if let epubCSS { pairs.append(("epubCSS", Node(epubCSS))) }
         if let factFields { pairs.append(("factFields", Node(factFields.map { Node($0) }))) }
         if let wordGoal { pairs.append(("wordGoal", Node(String(wordGoal)))) }
         if let words, !words.isEmpty { pairs.append(("words", Node(words.map { Node($0, Tag(.str), .doubleQuoted) }))) }
+        if !front.isEmpty { pairs.append(("front", Node(front.map(Self.node)))) }
         pairs.append(("structure", Node(structure.map(Self.node))))
+        if !back.isEmpty { pairs.append(("back", Node(back.map(Self.node)))) }
         for extra in unknown { pairs.append((Node(extra.key), extra.value)) }
         return Self.emit(Node(pairs))
+    }
+
+    private static func node(_ page: BookPage) -> Node {
+        mapping([("page", Node(page.kind)), ("scene", Node(page.sceneID))])
     }
 
     private static func node(_ structureNode: StructureNode) -> Node {

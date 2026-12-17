@@ -23,6 +23,8 @@ extension Manifest {
         result.language = pick(base.language, ours.language, theirs.language)
         result.quotes = pick(base.quotes, ours.quotes, theirs.quotes)
         result.year = pick(base.year, ours.year, theirs.year)
+        result.license = pick(base.license, ours.license, theirs.license)
+        result.rights = pick(base.rights, ours.rights, theirs.rights)
         result.cover = pick(base.cover, ours.cover, theirs.cover)
         result.epubCSS = pick(base.epubCSS, ours.epubCSS, theirs.epubCSS)
         result.factFields = pick(base.factFields, ours.factFields, theirs.factFields)
@@ -74,6 +76,20 @@ extension Manifest {
             let unique = chapter.sceneIDs.filter { seen.insert($0).inserted }
             if unique != chapter.sceneIDs { result.updateChapter(chapter.id) { $0.sceneIDs = unique } }
         }
+
+        // Book pages like a chapter's scenes; a kind changed on both sides: the main version's.
+        func mergePages(_ b: [BookPage], _ o: [BookPage], _ t: [BookPage]) -> [BookPage] {
+            func kinds(_ pages: [BookPage]) -> [String: String] {
+                Dictionary(pages.map { ($0.sceneID, $0.kind) }, uniquingKeysWith: { a, _ in a })
+            }
+            let (bk, ok, tk) = (kinds(b), kinds(o), kinds(t))
+            return mergeList(base: b.map(\.sceneID), ours: o.map(\.sceneID), theirs: t.map(\.sceneID)).compactMap { id in
+                guard let any = ok[id] ?? tk[id] else { return nil }
+                return BookPage(kind: pick(bk[id] ?? any, ok[id] ?? any, tk[id] ?? any), sceneID: id)
+            }
+        }
+        result.front = mergePages(base.front, ours.front, theirs.front).filter { seen.insert($0.sceneID).inserted }
+        result.back = mergePages(base.back, ours.back, theirs.back).filter { seen.insert($0.sceneID).inserted }
         return result
     }
 
@@ -88,11 +104,15 @@ extension Manifest {
         common.language = agreed(a.language, b.language, else: "")
         common.quotes = agreed(a.quotes, b.quotes, else: nil)
         common.year = agreed(a.year, b.year, else: nil)
+        common.license = agreed(a.license, b.license, else: nil)
+        common.rights = agreed(a.rights, b.rights, else: nil)
         common.cover = agreed(a.cover, b.cover, else: nil)
         common.epubCSS = agreed(a.epubCSS, b.epubCSS, else: nil)
         common.factFields = agreed(a.factFields, b.factFields, else: nil)
         common.wordGoal = agreed(a.wordGoal, b.wordGoal, else: nil)
         common.unknown = a.unknown.filter(b.unknown.contains)
+        common.front = a.front.filter(b.front.contains)
+        common.back = a.back.filter(b.back.contains)
         let bWords = Set(b.words ?? [])
         common.words = a.words?.filter { bWords.contains($0) }
         let bNodes = Dictionary(b.structure.map { ($0.id, $0) }, uniquingKeysWith: { x, _ in x })

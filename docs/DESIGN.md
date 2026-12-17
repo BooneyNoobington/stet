@@ -96,9 +96,14 @@ authors: [Jane Doe]
 language: de
 quotes: guillemets        # guillemets (»« ›‹), de („“ ‚‘), en (“” ‘’); missing: by language (see §7)
 year: 2026                # defaults to the current year
+license: CC-BY-SA-4.0     # SPDX; missing: all rights reserved
+rights: "© 2026 Jane Doe" # the imprint's statement; missing: "© year authors"
 cover: assets/cover.jpg
 export:
   sceneBreak: "* * *"
+front:                    # book pages before the story (dedication, motto, foreword)
+  - page: dedication
+    scene: w1dm3t
 structure:                # parts are optional; chapters always have titles
   - chapter: Ankunft
     id: c4e1d0
@@ -110,11 +115,16 @@ structure:                # parts are optional; chapters always have titles
       - chapter: Die Flut
         id: c77f10
         scenes: [d3c9e8]
+back:                     # book pages after it (afterword, acknowledgements)
+  - page: afterword
+    scene: n4chw0
 ```
 
 - **Scene files are named by a stable random ID**, never by position or title. Reordering only touches `manuscript.yaml`; renaming a scene touches only its front matter. Git keeps an unbroken history per file.
 - A chapter with one scene shows no scene level in the UI. The scene level appears once the chapter is split.
 - Settings changes do not create commits; they are included in the next save.
+- **Rights and licence** (Crea §3.3), set in the inspector under *Buch*: *Lizenz* offers "Alle Rechte vorbehalten" (no `license`) and the Creative Commons 4.0 licences and CC0 (`BookLicense`); another SPDX expression written by hand is shown and kept. *Rechte* is the imprint's statement, word for word, over several lines if needed (a credit for the cover picture); empty, exports write "© year authors". Exports say the licence with a link to its deed, in German for German books and in English otherwise.
+- **Book pages** (Crea §3.4): a dedication, a motto, a foreword, an afterword, acknowledgements or another page are scenes listed in `front` or `back` instead of a chapter, so they have the editor, the history, search and spelling of scenes. *Buch ▸ Buchseite* and the navigator's ＋ add one (titled for its kind, in front or at the back as the kind belongs); the navigator shows them under *Buchanfang* and *Buchende*, with their kind, order, a move into a chapter and deletion in the context menu; a scene's menu has *Zur Buchseite machen*. They don't count as the book's words, and the inspector offers no summary or facts for them. Older programs see them as unplaced scenes and keep them.
 
 ### 4.2 Scene files
 
@@ -340,8 +350,8 @@ Free-form notes …
 | Format | How | Look |
 |---|---|---|
 | PDF – Manuskript | Pandoc → Typst (`Resources/manuscript.typ`) | A4, Times 12 pt, generous line spacing, first-line indent; title page with name and word count; header "Name · Titel · Seite" and the version line in the footer of **every** page |
-| PDF – Buch | Pandoc → Typst (`Resources/book.typ`) | 13.5 × 21 cm, Iowan Old Style 10.5 pt, justified with hyphenation; running heads (author on even pages, chapter on odd pages, none on chapter openings); chapters start on right-hand pages; cover page, title page and imprint with the version |
-| ePUB | Pandoc (epub3) | TOC, cover, the book's own CSS followed by Zadur's (`Resources/epub.css`), colophon with the version |
+| PDF – Buch | Pandoc → Typst (`Resources/book.typ`) | 13.5 × 21 cm, Iowan Old Style 10.5 pt, justified with hyphenation; running heads (author on even pages, chapter on odd pages, none on chapter openings and on left-hand pages left empty before a right-hand start); chapters start on right-hand pages; cover page, title page and imprint with the statement, the licence and the version; dedication and motto each on a right-hand page of their own |
+| ePUB | Pandoc (epub3) | TOC, cover, the book's own CSS followed by Zadur's (`Resources/epub.css`), colophon with the statement, the licence and the version; `dc:rights`; book pages with their EPUB types (`dedication`, `epigraph`, `afterword` …), dedication and motto without a heading and not in the TOC |
 | Word / ODT | Pandoc with `Resources/reference.docx` | Times 12 pt, 1.5 line spacing, centred "Szenenwechsel" style; version line under the title. Optionally comments/TODOs as real Word comments (author from `@Name:`) |
 | Markdown | Zadur itself | the combined Markdown |
 

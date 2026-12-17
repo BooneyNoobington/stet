@@ -67,8 +67,8 @@ extension BookSession {
     func reloadAfterVersionChange() async {
         try? book.reload()
         reloadSceneInfo()
-        let keep = selectedSceneID.flatMap { manifest.sceneIDs.contains($0) ? $0 : nil }
-        if let target = keep ?? manifest.sceneIDs.first {
+        let keep = selectedSceneID.flatMap { textOrder.contains($0) ? $0 : nil }
+        if let target = keep ?? manifest.sceneIDs.first ?? textOrder.first {
             await select(target, force: true)
         }
         hasChangesSinceVersion = !((try? await book.git.changedPaths()) ?? []).isEmpty

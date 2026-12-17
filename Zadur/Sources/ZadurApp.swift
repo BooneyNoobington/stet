@@ -172,6 +172,10 @@ struct ZadurCommands: Commands {
             }
             .keyboardShortcut("n", modifiers: [.command, .option])
             .disabled(model.session == nil)
+            Menu("Buchseite") {
+                if let session = model.session { PageMenuItems(session: session) }
+            }
+            .disabled(model.session == nil)
         }
         CommandMenu("Fassung") {
             Button("Neues Experiment …") { model.session?.sheet = .startExperiment }

@@ -163,7 +163,7 @@ final class BookSession: ObservableObject {
         await pushWikiTerms()
         await pushCommentAuthor()
         let localState = LocalState.load(for: book)
-        let first = localState.lastSceneID.flatMap { manifest.sceneIDs.contains($0) ? $0 : nil } ?? manifest.sceneIDs.first
+        let first = localState.lastSceneID.flatMap { textOrder.contains($0) ? $0 : nil } ?? manifest.sceneIDs.first ?? textOrder.first
         if let first { await select(first) }
 
         syncFinding = localState.keepInSyncedFolder ? nil : SyncLocation.detect(book.url)
@@ -207,13 +207,19 @@ final class BookSession: ObservableObject {
         if manifest.authors != authorsBefore { Task { await pushCommentAuthor() } }
         if editor.settings.quotes != manifest.quoteStyle { editor.settings.quotes = manifest.quoteStyle }
         unplacedSceneIDs = book.unplacedSceneIDs()
-        for id in manifest.sceneIDs + unplacedSceneIDs {
+        for id in textOrder {
             guard let scene = try? book.readScene(id) else {
                 titles[id] = "Fehlende Datei"
                 continue
             }
             cache(scene)
         }
+    }
+
+    /// Every scene file of the book in the order of the book: the book pages in front, the story,
+    /// the pages at the back, the unplaced scenes. For search, spelling and quotation marks.
+    var textOrder: [String] {
+        manifest.front.map(\.sceneID) + manifest.sceneIDs + manifest.back.map(\.sceneID) + unplacedSceneIDs
     }
 
     /// Scene files were changed directly (not through the editor), e.g. by "Alle ersetzen".
@@ -384,7 +390,7 @@ final class BookSession: ObservableObject {
     func deleteScene(_ id: String) async {
         if id == selectedSceneID {
             await persist()
-            let order = manifest.sceneIDs
+            let order = textOrder
             let next = order.firstIndex(of: id).flatMap { i in order.indices.contains(i + 1) ? order[i + 1] : (i > 0 ? order[i - 1] : nil) }
             selectedSceneID = nil
             currentScene = nil
@@ -393,6 +399,27 @@ final class BookSession: ObservableObject {
         } else {
             changeStructure { try book.deleteScene(id) }
         }
+    }
+
+    // MARK: - Book pages
+
+    func addPage(_ kind: PageKind) {
+        var newID: String?
+        changeStructure { newID = try book.addPage(kind).id }
+        if let newID { Task { await select(newID) } }
+    }
+
+    /// Makes a scene of the story (or an unplaced one) a book page.
+    func makePage(_ sceneID: String, kind: PageKind) {
+        changeStructure { try book.updateManifest { $0.insertPage(BookPage(kind, sceneID: sceneID)) } }
+    }
+
+    func movePage(_ sceneID: String, by offset: Int) {
+        changeStructure { try book.updateManifest { $0.movePage(sceneID, by: offset) } }
+    }
+
+    func setPageKind(_ kind: PageKind, of sceneID: String) {
+        changeStructure { try book.updateManifest { $0.setPageKind(kind, of: sceneID) } }
     }
 
     func updateBook(_ change: (inout Manifest) -> Void) {

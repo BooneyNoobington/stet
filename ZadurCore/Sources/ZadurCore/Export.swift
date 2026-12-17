@@ -104,6 +104,8 @@ public struct ExportStamp: Equatable {
 
     public var shortCommit: String { String(commit.prefix(7)) }
 
+    public var year: Int { Calendar.current.component(.year, from: date) }
+
     public var dateText: String {
         date.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "de_DE")))
     }
@@ -136,6 +138,44 @@ public enum CombinedMarkdown {
         var commentID = 0
         let hasParts = book.manifest.structure.contains { if case .part = $0 { return true } else { return false } }
 
+        func prose(_ body: String) -> String {
+            // Typography first: the comment spans added afterwards carry attributes in straight quotes.
+            let text = Typography.apply(body, quotes: options.quotes)
+            return options.commentsAsAnnotations && target == .wordProcessor
+                ? annotations(text, author: book.manifest.authors.first ?? "Zadur", nextID: &commentID)
+                : TextStats.stripComments(text)
+        }
+
+        // A book page (Crea §3.4): with a heading like a chapter's, or (dedication, motto) on a
+        // page of its own, which zadur.lua sets for each format.
+        func pageBlocks(_ page: BookPage) {
+            guard let scene = try? book.readScene(page.sceneID) else { return }
+            let body = scene.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !body.isEmpty else { return }
+            let kind = page.pageKind
+            let title = scene.title ?? (kind == .page ? nil : kind.title(language: book.manifest.language))
+            if kind.hasHeading, let title {
+                let type = kind.epubType.map { " epub:type=\($0)" } ?? ""
+                blocks.append("# " + escapeHeading(title) + (target == .markdown ? " {.unnumbered}" : " {.unnumbered .zadur-page\(type)}"))
+                blocks.append(prose(body))
+            } else {
+                let name = kind.hasHeading ? "untitled" : kind.rawValue
+                let label = (title ?? kind.title(language: book.manifest.language)).replacingOccurrences(of: "\"", with: "'")
+                blocks.append("::: {.zadur-\(name) title=\"\(label)\"}")
+                blocks.append(prose(body))
+                blocks.append(":::")
+            }
+        }
+
+        if target == .wordProcessor {
+            // No template page for the imprint: the statement and the licence under the title.
+            blocks.append("::: {custom-style=\"Impressum\"}")
+            blocks.append(markdownLines(book.manifest.rightsStatement(fallbackYear: stamp.year)))
+            blocks.append(BookLicense.statement(book.manifest.license, language: book.manifest.language))
+            blocks.append(":::")
+        }
+        book.manifest.front.forEach(pageBlocks)
+
         func chapterBlocks(_ chapter: Chapter, level: Int) {
             blocks.append(String(repeating: "#", count: level) + " " + escapeHeading(chapter.title))
             var first = true
@@ -148,11 +188,7 @@ public enum CombinedMarkdown {
                 if options.sceneTitles, let title = scene.title {
                     blocks.append(String(repeating: "#", count: level + 1) + " " + escapeHeading(title) + " {.unnumbered .scene-title}")
                 }
-                // Typography first: the comment spans added afterwards carry attributes in straight quotes.
-                let text = Typography.apply(body, quotes: options.quotes)
-                blocks.append(options.commentsAsAnnotations && target == .wordProcessor
-                    ? annotations(text, author: book.manifest.authors.first ?? "Zadur", nextID: &commentID)
-                    : TextStats.stripComments(text))
+                blocks.append(prose(body))
             }
         }
 
@@ -165,8 +201,11 @@ public enum CombinedMarkdown {
                 for chapter in part.chapters { chapterBlocks(chapter, level: 2) }
             }
         }
+        book.manifest.back.forEach(pageBlocks)
         if target == .html {
             blocks.append("# Über diese Ausgabe {.unnumbered .colophon}")
+            blocks.append(markdownLines(book.manifest.rightsStatement(fallbackYear: stamp.year)))
+            blocks.append(BookLicense.statement(book.manifest.license, language: book.manifest.language))
             blocks.append(stamp.line + ". Gesetzt mit Zadur.")
         }
         return blocks.joined(separator: "\n\n") + "\n"
@@ -186,14 +225,30 @@ public enum CombinedMarkdown {
             ("zadur-version-line", Node(stamp.line)),
             ("zadur-date", Node(stamp.dateText)),
             ("zadur-words", Node(stamp.words.formatted(.number.locale(Locale(identifier: "de_DE"))))),
-            ("zadur-year", Node(String(Calendar.current.component(.year, from: stamp.date)))),
+            ("zadur-year", Node(String(manifest.year ?? stamp.year))),
+            // The imprint (Crea §3.3): Markdown, so a template gets it in its own format.
+            ("zadur-rights", Node(markdownLines(manifest.rightsStatement(fallbackYear: stamp.year)))),
+            ("zadur-license", Node(BookLicense.statement(manifest.license, language: manifest.language))),
         ]
+        if options.format == .epub {
+            // dc:rights, and the e-book's title page.
+            let rights = manifest.rightsStatement(fallbackYear: stamp.year).replacingOccurrences(of: "\n", with: " · ")
+            pairs.append(("rights", Node(rights + " · " + BookLicense.statement(manifest.license, language: manifest.language, link: false))))
+        }
         if parts.count > 1 { pairs.append(("typst-region", Node(String(parts[1]).uppercased()))) }
         if options.quotes == .keep { pairs.append(("zadur-keep-quotes", Node("true"))) }
         if options.format == .docx || options.format == .odt { pairs.append(("date", Node(stamp.line))) }
         if options.format == .epub { pairs.append(("description", Node(stamp.line))) }
         for (key, value) in extra.sorted(by: { $0.key < $1.key }) { pairs.append((Yams.Node(key), Node(value))) }
         return "---\n" + Manifest.emit(Yams.Node(pairs)) + "---"
+    }
+
+    /// Line breaks kept: a Markdown hard break at the end of every line but the last.
+    static func markdownLines(_ text: String) -> String {
+        text.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\\\n")
     }
 
     static func sceneBreak(_ target: Target, format: ExportFormat) -> String {
@@ -237,5 +292,19 @@ public enum CombinedMarkdown {
         }
         result += text[last...]
         return TextStats.stripComments(result)
+    }
+}
+
+extension PageKind {
+    /// The page's role in an e-book (EPUB 3 structural semantics); nil for other pages.
+    var epubType: String? {
+        switch self {
+        case .dedication: "dedication"
+        case .epigraph: "epigraph"
+        case .foreword: "foreword"
+        case .afterword: "afterword"
+        case .acknowledgements: "acknowledgments"
+        case .page: nil
+        }
     }
 }

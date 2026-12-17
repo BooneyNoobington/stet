@@ -165,6 +165,9 @@ extension SelfTest {
         let formatted = await formatChecks(session: session, window: window)
         report.merge(formatted.report) { _, new in new }
         failures += formatted.failures
+        let paged = await pageChecks(session: session, window: window)
+        report.merge(paged.report) { _, new in new }
+        failures += paged.failures
         let received = await receivedBookChecks(work: work)
         report.merge(received.report) { _, new in new }
         failures += received.failures

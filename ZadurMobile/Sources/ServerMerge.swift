@@ -148,7 +148,7 @@ final class ServerMerge {
         }
         // Structure and files stay consistent: no entries for deleted scenes.
         func path(_ id: String) -> String { "\(SceneFile.folder)/\(id).md" }
-        for id in manifest.sceneIDs where !files.contains(path(id)) { manifest.removeScene(id) }
+        for id in manifest.sceneIDs + manifest.pageSceneIDs where !files.contains(path(id)) { manifest.removeScene(id) }
         try files.put(manifest == before ? structure : Data(manifest.yaml().utf8), at: Manifest.fileName)
 
         let words = manifest.sceneIDs.reduce(0) { sum, id in

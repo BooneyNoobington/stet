@@ -19,6 +19,13 @@ final class VisualExportCheck: TempDirTestCase {
         try book.writeScene(s2)
         let ch2 = try book.addChapter(title: "Die Flut", after: c1)
         var s3 = try book.readScene(ch2.sceneIDs[0]); s3.body = sample; try book.writeScene(s3)
+        // Book pages and rights (Crea §3.3, §3.4).
+        for (kind, body) in [(PageKind.dedication, "Für Mia, die den Leuchtturm kannte."),
+                             (.epigraph, "Das Meer gibt nichts zurück, \\\nes nimmt nur.\n\n– Sprichwort von der Küste"),
+                             (.afterword, "Den Leuchtturm am Ende der Welt gibt es nicht. Die Insel auch nicht; aber das Wetter.")] {
+            var page = try book.addPage(kind); page.body = body + "\n"; try book.writeScene(page)
+        }
+        try book.updateManifest { $0.license = "CC-BY-SA-4.0"; $0.rights = "© 2026 Erika Muster\nUmschlagbild: Paul Beispiel" }
         try await book.saveVersion()
         for format in [ExportFormat.pdfManuscript, .pdfBook] {
             try await Exporter.export(book, options: ExportOptions(format: format), to: URL(fileURLWithPath: out).appendingPathComponent("\(format.rawValue).pdf"))

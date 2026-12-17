@@ -125,6 +125,10 @@ enum HelpContent {
 
         **Titelbild:** Rechts unter Details ▸ Buch ▸ Titelbild ein Bild wählen oder darauf ziehen, am besten im Hochformat, oder auf dem Bücherregal per Rechtsklick. Es wird die erste Seite des PDF-Buchs, das Cover des E-Books und das Symbol des Buchs im Finder.
 
+        **Widmung, Motto, Vor- und Nachwort:** Buch ▸ Buchseite oder das ＋ unter der Seitenleiste. Solche Seiten stehen in der Seitenleiste unter *Buchanfang* und *Buchende*; du schreibst sie wie Szenen, sie zählen aber nicht zu den Wörtern des Buchs. Im PDF-Buch stehen Widmung und Motto ohne Überschrift auf einer eigenen rechten Seite, Vorwort, Nachwort und Danksagung mit ihrem Titel als Überschrift. Per Rechtsklick änderst du die Art, die Reihenfolge, oder machst aus einer Szene eine Buchseite.
+
+        **Lizenz und Rechte:** Rechts unter Details ▸ Buch. Ohne Lizenz behältst du alle Rechte, und die Exporte schreiben „Alle Rechte vorbehalten“. Eine Creative-Commons-Lizenz erlaubt anderen, das Buch weiterzugeben, je nach Lizenz auch zu bearbeiten oder zu verkaufen. Unter *Rechte* steht der Copyright-Vermerk; leer gelassen schreibt Zadur „© Jahr Autor:in“. Beides steht im Impressum des PDF-Buchs, im E-Book und unter dem Titel der Word-Datei.
+
         **Zum Ausprobieren:** Hilfe ▸ Beispielbuch öffnen.
         """),
         HelpTopic(id: "versions", title: "Versionen und Verlauf", symbol: "clock.arrow.circlepath", text: """

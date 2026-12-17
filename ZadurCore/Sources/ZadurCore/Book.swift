@@ -107,11 +107,11 @@ public final class Book {
         return true
     }
 
-    /// Scene files in scenes/ that the manifest doesn't mention.
+    /// Scene files in scenes/ that the manifest doesn't mention, neither in a chapter nor as a book page.
     public func unplacedSceneIDs() -> [String] {
         let folder = url.appendingPathComponent(Self.scenesFolder)
         let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        let known = Set(manifest.sceneIDs)
+        let known = Set(manifest.sceneIDs + manifest.pageSceneIDs)
         return files.filter { $0.hasSuffix(".md") }
             .map { String($0.dropLast(3)) }
             .filter { !known.contains($0) }
@@ -154,6 +154,16 @@ public final class Book {
         let chapter = Chapter(id: manifest.newChapterID(), title: title, sceneIDs: [sceneID])
         try updateManifest { $0.insertChapter(chapter, after: afterChapterID) }
         return chapter
+    }
+
+    /// Adds a book page (dedication, motto, foreword …): a new scene, titled for its kind, in
+    /// front of the story or after it as the kind belongs.
+    public func addPage(_ kind: PageKind) throws -> SceneFile {
+        var scene = SceneFile(id: manifest.newSceneID(avoiding: unplacedSceneIDs()))
+        scene.title = kind.title(language: manifest.language)
+        try writeScene(scene)
+        try updateManifest { $0.insertPage(BookPage(kind, sceneID: scene.id)) }
+        return scene
     }
 
     /// Removes a scene from the book. The file is deleted; every saved version stays in the history.

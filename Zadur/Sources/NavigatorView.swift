@@ -3,6 +3,8 @@ import SwiftUI
 
 /// The book's structure: parts (optional), chapters and scenes. Every chapter is a heading
 /// with its scenes below, also when it has only one, so a new chapter looks like a chapter.
+/// Book pages (dedication, motto, foreword …) stand above the chapters, afterword and
+/// acknowledgements below them.
 struct NavigatorView: View {
     @ObservedObject var session: BookSession
     @State private var renaming: Chapter?
@@ -11,6 +13,11 @@ struct NavigatorView: View {
 
     var body: some View {
         List(selection: Binding(get: { session.selectedSceneID }, set: { id in Task { await session.select(id) } })) {
+            if !session.manifest.front.isEmpty {
+                Section("Buchanfang") {
+                    ForEach(session.manifest.front) { pageRow($0) }
+                }
+            }
             ForEach(Array(session.manifest.structure.enumerated()), id: \.offset) { _, node in
                 switch node {
                 case .chapter(let chapter):
@@ -25,6 +32,11 @@ struct NavigatorView: View {
                             .padding(.top, 8)
                     }
                     ForEach(part.chapters) { chapterSection($0) }
+                }
+            }
+            if !session.manifest.back.isEmpty {
+                Section("Buchende") {
+                    ForEach(session.manifest.back) { pageRow($0) }
                 }
             }
             if !session.unplacedSceneIDs.isEmpty {
@@ -47,12 +59,49 @@ struct NavigatorView: View {
             "„\(deleting.flatMap { session.titles[$0] } ?? "")“ löschen?",
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
         ) {
-            Button("Szene löschen", role: .destructive) {
+            Button(deletingPage ? "Seite löschen" : "Szene löschen", role: .destructive) {
                 if let id = deleting { Task { await session.deleteScene(id) } }
                 deleting = nil
             }
         } message: {
-            Text("Die Szene verschwindet aus dem Buch. Alle gesicherten Versionen bleiben im Verlauf erhalten.")
+            Text((deletingPage ? "Die Seite" : "Die Szene") + " verschwindet aus dem Buch. Alle gesicherten Versionen bleiben im Verlauf erhalten.")
+        }
+    }
+
+    private var deletingPage: Bool { deleting.flatMap { session.manifest.page($0) } != nil }
+
+    /// A book page: its symbol instead of the status dot; its kind, place and deletion in the menu.
+    private func pageRow(_ page: BookPage) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: page.pageKind.symbol)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 12)
+            Text(session.titles[page.sceneID] ?? page.pageKind.label)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Text((session.wordCounts[page.sceneID] ?? 0).formatted())
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
+        }
+        .tag(page.sceneID)
+        .help(page.pageKind.label + " – zählt nicht zu den Wörtern des Buchs")
+        .contextMenu {
+            Picker("Art der Seite", selection: Binding(get: { page.pageKind }, set: { session.setPageKind($0, of: page.sceneID) })) {
+                ForEach(PageKind.allCases) { Text($0.label).tag($0) }
+            }
+            Button("Nach oben") { session.movePage(page.sceneID, by: -1) }
+                .disabled(session.manifest.front.first?.sceneID == page.sceneID)
+            Button("Nach unten") { session.movePage(page.sceneID, by: 1) }
+                .disabled(session.manifest.back.last?.sceneID == page.sceneID)
+            Menu("In Kapitel verschieben") {
+                ForEach(session.manifest.chapters) { target in
+                    Button(target.title) { session.moveScene(page.sceneID, toChapter: target.id) }
+                }
+            }
+            Divider()
+            Button("Seite löschen …", role: .destructive) { deleting = page.sceneID }
         }
     }
 
@@ -95,6 +144,11 @@ struct NavigatorView: View {
                         .disabled(target.id == chapter?.id)
                 }
             }
+            Menu("Zur Buchseite machen") {
+                ForEach(PageKind.allCases) { kind in
+                    Button(kind.label) { session.makePage(id, kind: kind) }
+                }
+            }
             if let chapter {
                 Divider()
                 chapterMenu(chapter)
@@ -125,6 +179,7 @@ struct NavigatorView: View {
                 Button("Neues Kapitel") {
                     session.addChapter(after: session.selectedSceneID.flatMap { session.manifest.chapter(containing: $0)?.id })
                 }
+                Menu("Buchseite") { PageMenuItems(session: session) }
             } label: {
                 Image(systemName: "plus")
             }
@@ -152,5 +207,28 @@ struct NavigatorView: View {
         if let synopsis = session.synopses[id] ?? nil { lines.append(synopsis) }
         for fact in session.sceneFacts[id] ?? [] { lines.append("\(fact.key): \(fact.displayValue)") }
         return lines.joined(separator: "\n")
+    }
+}
+
+/// "Widmung", "Motto" … : adds a book page of that kind (the ＋ menu and Buch ▸ Buchseite).
+struct PageMenuItems: View {
+    @ObservedObject var session: BookSession
+
+    var body: some View {
+        ForEach(PageKind.allCases) { kind in
+            Button(kind.label) { session.addPage(kind) }
+        }
+    }
+}
+
+extension PageKind {
+    var symbol: String {
+        switch self {
+        case .dedication: "heart"
+        case .epigraph: "quote.opening"
+        case .foreword, .afterword: "text.alignleft"
+        case .acknowledgements: "hands.sparkles"
+        case .page: "doc.plaintext"
+        }
     }
 }

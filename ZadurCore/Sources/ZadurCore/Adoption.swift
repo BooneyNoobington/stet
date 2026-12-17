@@ -191,7 +191,7 @@ extension Book {
 
         // Keep structure and files consistent: no entries for deleted scenes.
         try reload()
-        let missing = manifest.sceneIDs.filter { !FileManager.default.fileExists(atPath: sceneURL($0).path) }
+        let missing = (manifest.sceneIDs + manifest.pageSceneIDs).filter { !FileManager.default.fileExists(atPath: sceneURL($0).path) }
         if !missing.isEmpty {
             try updateManifest { manifest in missing.forEach { manifest.removeScene($0) } }
         }

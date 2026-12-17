@@ -41,3 +41,27 @@ section.colophon p {
   font-size: 0.8em;
   text-align: left;
 }
+/* Book pages: the heading of a dedication or a motto is only for the e-book's files. */
+h1.zadur-hidden {
+  display: none;
+}
+section.zadur-dedication {
+  margin-top: 30%;
+}
+section.zadur-dedication p {
+  text-indent: 0;
+  text-align: center;
+  font-style: italic;
+}
+section.zadur-epigraph {
+  margin: 30% 0 0 28%;
+}
+section.zadur-epigraph p {
+  text-indent: 0;
+  text-align: right;
+  font-size: 0.94em;
+}
+section.titlepage .rights {
+  margin-top: 3em;
+  font-size: 0.75em;
+}

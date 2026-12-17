@@ -60,6 +60,30 @@ $endif$
   it.body
 })
 
+// Book pages without a heading (zadur.lua): a dedication, a motto, each on a page of its own.
+#let zadur-dedication(body) = {
+  pagebreak(weak: true)
+  v(5cm)
+  block(width: 100%, {
+    set par(first-line-indent: 0pt)
+    align(center, text(style: "italic", body))
+  })
+  pagebreak(weak: true)
+}
+#let zadur-epigraph(body) = {
+  pagebreak(weak: true)
+  v(5cm)
+  block(width: 100%, {
+    set par(first-line-indent: 0pt)
+    align(right, block(width: 70%, align(right, body)))
+  })
+  pagebreak(weak: true)
+}
+#let zadur-untitled(body) = {
+  pagebreak(weak: true)
+  body
+}
+
 // Titelseite
 #page(header: none, footer: none)[
   #set par(first-line-indent: 0pt, leading: 0.65em)
@@ -73,7 +97,11 @@ $endif$
     #text(size: 11pt)[ca. $zadur-words$ Wörter]
   ]
   #v(1fr)
-  #text(size: 9pt, fill: luma(110))[$zadur-version-line$]
+  #text(size: 9pt, fill: luma(110))[
+    $zadur-version-line$ \
+    $zadur-rights$ \
+    $zadur-license$
+  ]
 ]
 #counter(page).update(1)
 

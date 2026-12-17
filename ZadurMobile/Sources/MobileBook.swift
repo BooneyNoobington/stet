@@ -91,10 +91,10 @@ final class MobileBook {
         manifest = changed
     }
 
-    /// Scene files in scenes/ that the manifest doesn't mention.
+    /// Scene files in scenes/ that the manifest doesn't mention, neither in a chapter nor as a book page.
     func unplacedSceneIDs() -> [String] {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: url.appendingPathComponent(Self.scenesFolder).path)) ?? []
-        let known = Set(manifest.sceneIDs)
+        let known = Set(manifest.sceneIDs + manifest.pageSceneIDs)
         return files.filter { $0.hasSuffix(".md") }.map { String($0.dropLast(3)) }.filter { !known.contains($0) }.sorted()
     }
 

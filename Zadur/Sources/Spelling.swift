@@ -214,7 +214,8 @@ extension BookSession {
         defer { isReviewingSpelling = false }
         await persist()
         var issues: [String: SpellingIssue] = [:]
-        for id in manifest.sceneIDs {
+        // The story and the book pages (dedication, afterword …), in the book's order.
+        for id in manifest.front.map(\.sceneID) + manifest.sceneIDs + manifest.back.map(\.sceneID) {
             guard let body = try? book.readScene(id).body else { continue }
             let ns = body as NSString
             for (range, word) in spelling.misspellings(in: body) {
