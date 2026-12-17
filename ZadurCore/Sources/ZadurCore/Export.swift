@@ -57,6 +57,15 @@ public enum ExportFormat: String, CaseIterable, Identifiable {
     public var supportsWordComments: Bool { self == .docx || self == .odt }
 }
 
+extension Typography {
+    /// For exports: typographic quotes (see `quotes(_:style:)`), dashes between spaces and
+    /// ellipses — the same rules as typing in the editor.
+    public static func apply(_ text: String, quotes: ExportQuotes) -> String {
+        guard let style = quotes.style else { return text }
+        return self.quotes(dashesAndEllipses(text), style: style)
+    }
+}
+
 public enum ExportQuotes: String, CaseIterable, Identifiable {
     case guillemets, de, en, keep
     public var id: String { rawValue }

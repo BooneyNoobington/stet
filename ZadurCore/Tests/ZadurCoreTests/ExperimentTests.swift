@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 final class ExperimentTests: TempDirTestCase {
     /// A book with two chapters: c1 = [a, b], c2 = [c]. Scenes have two paragraphs each.

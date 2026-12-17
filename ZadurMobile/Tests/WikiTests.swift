@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurMobile
+import ZadurKit
 
 /// The wiki on the phone: the Mac's own code (WikiModel.swift), so its files are the Mac's.
 final class WikiTests: XCTestCase {

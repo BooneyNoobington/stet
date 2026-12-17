@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 final class BookTests: TempDirTestCase {
     func makeBook() async throws -> Book {

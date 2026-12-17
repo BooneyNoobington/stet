@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// The spelling rules the Mac and Zadur mobile share; the dictionaries are each system's own.
 final class SpellingRulesTests: XCTestCase {

@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import ZadurKit
 
 /// A name and a password (or an access token) for a server reached over HTTPS, as Gitea takes
 /// them. Zadur mobile syncs only over HTTP(S), so this is how it logs in.

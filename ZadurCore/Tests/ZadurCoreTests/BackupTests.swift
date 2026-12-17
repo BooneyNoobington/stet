@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 final class BackupTests: TempDirTestCase {
     func makeBook(_ title: String = "Der Leuchtturm") async throws -> Book {

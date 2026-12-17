@@ -2,6 +2,7 @@ import Foundation
 import Security
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// Signatures, timestamps and proofs. Everything runs on this Mac: throwaway keys, a throwaway
 /// SSH agent and a local timestamp authority (openssl). Real services only with ZADUR_LIVE_TSA=1.

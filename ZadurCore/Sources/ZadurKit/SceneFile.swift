@@ -117,7 +117,7 @@ public struct SceneFile: Equatable {
     }
 
     /// Splits `---\n<yaml>---\n<body>` into (header including delimiters, yaml, body).
-    static func splitFrontMatter(_ text: String) -> (String, String, String)? {
+    package static func splitFrontMatter(_ text: String) -> (String, String, String)? {
         guard text.hasPrefix("---\n") else { return nil }
         let afterOpen = text.index(text.startIndex, offsetBy: 4)
         var searchStart = afterOpen

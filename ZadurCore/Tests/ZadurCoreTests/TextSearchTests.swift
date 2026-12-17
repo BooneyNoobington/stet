@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// The find bar's plain search: case only matters when replacing.
 final class TextSearchTests: XCTestCase {

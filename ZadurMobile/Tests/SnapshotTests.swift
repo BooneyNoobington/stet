@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurMobile
+import ZadurKit
 
 /// Snapshots (Crea spec §9.6) as the Mac makes them, and a scene's history with them.
 final class SnapshotTests: XCTestCase {

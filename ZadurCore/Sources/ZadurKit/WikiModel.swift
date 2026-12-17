@@ -89,7 +89,7 @@ public struct WikiEntry: Identifiable, Equatable {
         self.notMeant = notMeant
     }
 
-    static func parse(id: String, text: String) -> WikiEntry {
+    package static func parse(id: String, text: String) -> WikiEntry {
         guard let (_, yaml, body) = SceneFile.splitFrontMatter(text),
               let map = (try? Yams.compose(yaml: yaml))?.mapping
         else {
@@ -115,7 +115,7 @@ public struct WikiEntry: Identifiable, Equatable {
         return entry
     }
 
-    func serialized() -> String {
+    package func serialized() -> String {
         func str(_ s: String) -> Node { Node(s, Tag(.str), .doubleQuoted) }
         var pairs: [(Node, Node)] = [("title", str(title)), ("kind", Node(kind.rawValue))]
         let cleanAliases = aliases.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }

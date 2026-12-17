@@ -1,5 +1,6 @@
 import Clibgit2
 import Foundation
+import ZadurKit
 
 /// This device's version of a book and the server's, being brought together by the Mac's rules
 /// (ZadurCore's Merging.swift; how the Mac goes about it is in Adoption.swift): the structure is

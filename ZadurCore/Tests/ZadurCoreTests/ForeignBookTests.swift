@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// A book from someone else brings its own `.git`. Nothing in there may start a program on this
 /// Mac: not its git settings, not its hooks, not a server or key it names, not a repository

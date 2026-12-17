@@ -33,7 +33,7 @@ As of 2026-12-17.
 - **Syncing by itself**, when a book opens or closes, and finishing a sync when the app is left.
 
 **Both**
-- **Split ZadurCore** into a portable package (Crea format, scenes, manifest, wiki, comments, merging, statistics) and a git engine behind a small interface: the git program on the Mac, libgit2 on the device. Today the phone compiles eight core files by path.
+- **Split ZadurCore**, continued: the portable part is ZadurKit since 2026-12-17, and both apps use it. Next, the git engine behind a small interface (the git program on the Mac, libgit2 on the device), so that saving versions, a scene's history, snapshots, statistics and experiments are written once.
 - **An English user interface.**
 
 **Mac**

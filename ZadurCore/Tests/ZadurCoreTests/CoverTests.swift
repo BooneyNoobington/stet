@@ -4,6 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// Setting, replacing and removing a book's cover image.
 final class CoverTests: TempDirTestCase {

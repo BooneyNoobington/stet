@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurMobile
+import ZadurKit
 
 /// A book started on the phone, without a server, and given one later.
 final class NewBookTests: XCTestCase {

@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// A backup to restore or a wiki to import may come from someone else: nothing in the ZIP may
 /// land outside the target or point at another file on this Mac.

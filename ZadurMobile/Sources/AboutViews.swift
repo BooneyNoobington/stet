@@ -1,4 +1,5 @@
 import SwiftUI
+import ZadurKit
 
 // MARK: - About Zadur: the version testers quote, and the licences the app must ship with
 

@@ -2,6 +2,7 @@ import ImageIO
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
+import ZadurKit
 
 // MARK: - Library: the books on this device as a shelf of covers
 

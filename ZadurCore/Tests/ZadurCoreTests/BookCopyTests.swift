@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// "Sichern unter …": the whole book in another place; the original stays as it is.
 final class BookCopyTests: TempDirTestCase {

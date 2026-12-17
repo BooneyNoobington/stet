@@ -47,6 +47,11 @@ public struct Manifest: Equatable {
     public struct UnknownKey: Equatable {
         public var key: String
         public var value: Node
+
+        public init(key: String, value: Node) {
+            self.key = key
+            self.value = value
+        }
     }
 }
 
@@ -518,12 +523,12 @@ extension Manifest {
         return Node(clean.map { (Node($0.key, Tag(.str), .doubleQuoted), Node($0.value, Tag(.str), .doubleQuoted)) })
     }
 
-    static func mapping(_ pairs: [(String, Node)]) -> Node {
+    package static func mapping(_ pairs: [(String, Node)]) -> Node {
         Node(pairs.map { (Node($0.0), $0.1) })
     }
 
     /// Block style, unlimited line width, real umlauts.
-    static func emit(_ node: Node) -> String {
+    package static func emit(_ node: Node) -> String {
         (try? Yams.serialize(node: node, width: -1, allowUnicode: true, sequenceStyle: .block, mappingStyle: .block)) ?? ""
     }
 }

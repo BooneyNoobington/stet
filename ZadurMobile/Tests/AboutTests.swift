@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurMobile
+import ZadurKit
 
 /// What TestFlight needs inside the app: the privacy manifest, and the licences shown under
 /// „Über Zadur“ › Lizenzen.

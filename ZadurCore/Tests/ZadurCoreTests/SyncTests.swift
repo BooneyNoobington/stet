@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// Two "Macs" (two copies of a book) syncing through a local test server (a bare repository).
 final class SyncTests: TempDirTestCase {

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurMobile
+import ZadurKit
 
 /// Comments and TODOs on the phone: the Mac's CriticMarkup code, and whose comments they are.
 @MainActor

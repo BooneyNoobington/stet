@@ -472,10 +472,13 @@ creative_writing_app/
 ├── docs/          design + decisions
 ├── editor/        TypeScript, CodeMirror 6 → dist/ (index.html, editor.js, editor.css)
 │                  used by the Mac app and Zadur mobile
-├── ZadurCore/      Swift package, UI-free and unit-tested: package format, manifest, Git, history,
-│                  word diff, import, sync-location and health checks
+├── ZadurCore/      Swift package, UI-free and unit-tested, with two libraries:
+│   ├── ZadurKit    for the Mac and Zadur mobile: Crea format, manifest, scenes, word diff,
+│   │               merge rules, wiki model, comments, spelling rules, covers, licences
+│   └── ZadurCore   the Mac's, re-exports ZadurKit: books with the git program, history, sync,
+│                   export, import, signing, backups, sync-location and health checks
 ├── Zadur/          macOS app: SwiftUI shell + WKWebView hosting editor/dist (Xcode project via XcodeGen)
-└── ZadurMobile/    iPad/iPhone app: SwiftUI + libgit2, compiles ZadurCore's portable files (docs/mobile-spike.md)
+└── ZadurMobile/    iPad/iPhone app: SwiftUI + libgit2 + ZadurKit (docs/mobile-spike.md)
 ```
 
 The Xcode project is generated from `project.yml` by XcodeGen, so it stays reviewable as text. The app is `io.github.booneynoobington.stet` (after the GitHub account; the extensions are `….thumbnail` and `….preview`) and declares the book types `io.github.crea-format.book` (`.crea`) and `io.github.booneynoobington.stet.book` (`.stet`, §2a), conforming to `com.apple.package`. The identifier is the former name's, on purpose (§2a). Until November 2026 it was `local.stet.Stet`; on its first start the app copies the old settings once (`SettingsMigration`). The version lives in `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` in `project.yml`.

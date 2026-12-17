@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 final class WikiMatcherTests: XCTestCase {
     func names(_ text: String, _ list: [String]) -> [String] {

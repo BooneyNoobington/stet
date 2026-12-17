@@ -1,4 +1,5 @@
 import Foundation
+import ZadurKit
 
 /// An open `.crea` book on iPad or iPhone: the Mac's `Book`, with libgit2 in place of the git
 /// program. Reading and writing scenes and the version messages follow ZadurCore's `Book`

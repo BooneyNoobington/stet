@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// The importer against a project shaped like a typical "scenes + book.yaml + Pandoc" setup.
 /// All texts here are made up for the tests.

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurMobile
+import ZadurKit
 
 /// Scenes and chapters added, moved, renamed and deleted on the phone, with the Mac's rules
 /// (shared: `Manifest.insertScene`, `newChapterTitle`, `moveScene`, `removeChapter` …).

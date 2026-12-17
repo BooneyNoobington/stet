@@ -1,4 +1,5 @@
 import SwiftUI
+import ZadurKit
 
 @main
 struct ZadurMobileApp: App {

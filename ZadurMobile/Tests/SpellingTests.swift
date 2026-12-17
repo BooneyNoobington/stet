@@ -1,6 +1,7 @@
 import UIKit
 import XCTest
 @testable import ZadurMobile
+import ZadurKit
 
 /// The spelling check on the device: iOS's dictionaries with the Mac's rules (`SpellingRules`).
 @MainActor

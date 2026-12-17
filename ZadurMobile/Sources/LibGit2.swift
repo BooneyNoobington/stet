@@ -1,5 +1,6 @@
 import Clibgit2
 import Foundation
+import ZadurKit
 
 // A thin Swift layer over libgit2 for the spike: exactly what Zadur mobile needs to clone a book,
 // save versions, send them and bring in the server's. All calls block; run them off the main actor.

@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// German genitives and their pitfalls in the wiki's name recognition.
 final class GenitiveTests: TempDirTestCase {

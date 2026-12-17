@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurMobile
+import ZadurKit
 
 /// A scene's and a chapter's details (the Mac's Inspector ▸ Details) on the phone, written with
 /// the Mac's rules (shared: `Manifest.setFact`, `Fact.setting`, `effectiveFacts`).

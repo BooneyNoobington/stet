@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurMobile
+import ZadurKit
 
 /// Name and password or token for HTTPS servers: kept per server, and the server's answers told
 /// apart (no login, refused, untrusted certificate).

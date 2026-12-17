@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurMobile
+import ZadurKit
 
 /// The Mac's writing pane in the app: it must give back exactly the text it was given, since
 /// that text goes into the book's versions (the plain editor before it lost a final line break).

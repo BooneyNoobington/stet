@@ -246,7 +246,7 @@ Each of these was tried in the simulator, and the Mac side was checked with the 
 
 ## Merging
 
-*Abgleichen* merges when both sides have new versions, by the Mac's rules (DESIGN.md §8): the structure as a structure, a scene's title block and prose each on their own. The rules are the Mac's own code: they moved from `Adoption.swift` to `ZadurCore/Sources/ZadurCore/Merging.swift`, which both apps compile.
+*Abgleichen* merges when both sides have new versions, by the Mac's rules (DESIGN.md §8): the structure as a structure, a scene's title block and prose each on their own. The rules are the Mac's own code: they moved from `Adoption.swift` to `Merging.swift`, now in ZadurKit (`ZadurCore/Sources/ZadurKit`), which both apps use.
 
 Where both sides changed the same passage, a screen asks, in book order: *Dieses iPhone* (or *iPad*) and *Server* below each other (side by side on the iPad), with **Diese Fassung / Beide behalten / Selbst formulieren …**. The words that differ are marked. A scene deleted on one side and changed on the other offers **Szene behalten / Szene löschen**.
 
@@ -310,11 +310,10 @@ ZadurCore doesn't build for iOS as a whole. I compiled every file for the iOS si
 
 The other 26 compile, but many need `Git` at runtime: `Book`, `Sync`, `Adoption`, `Experiments`, `Importer`, `Proofs`, `Stats`, `HistoryGraph`, `BookCopy`, `Feedback`.
 
-- **Used unchanged by the app** (compiled from ZadurCore's folder by path): `ZadurCore.swift` (`ZadurID`, `TextStats`, `Slug`, `Snapshots`), `Manifest.swift`, `SceneFile.swift`, `Merging.swift`, `WordDiff.swift`, `WikiModel.swift` (split from `Wiki.swift`; it also has the rules for scene, chapter and part facts) and `CriticMarkup.swift` (split from `Notes.swift`), `SpellingRules.swift` (from the Mac's `Spelling.swift`), `CoverFile.swift` (from `Cover.swift`), with Yams.
-- **Copied into a shim** (`PortableShims.swift`): `QuoteStyle` (from `Typography.swift`), because `Typography` extends `Book` and uses `ExportQuotes` from `Export.swift`, so compiling it pulls in `Book` → `Git`.
+- **ZadurKit** (since 2026-12-17): the portable files are a library of their own in the ZadurCore package (`ZadurCore/Sources/ZadurKit`), built for macOS and iOS. ZadurCore re-exports it, so the Mac app's `import ZadurCore` is unchanged; the app links it (`import ZadurKit`) instead of compiling files by path. In it: `ZadurKit.swift` (`ZadurID`, `TextStats`, `Slug`, `Snapshots`), `Manifest.swift`, `SceneFile.swift`, `Merging.swift`, `WordDiff.swift`, `WikiModel.swift` (split from `Wiki.swift`; it also has the rules for scene, chapter and part facts), `CriticMarkup.swift` (split from `Notes.swift`), `SpellingRules.swift` (from the Mac's `Spelling.swift`), `CoverFile.swift` (from `Cover.swift`), `Rights.swift`, `Typography.swift` (its export part, `Typography.apply`, stayed in `Export.swift`) and `TextSearch.swift`, with Yams. What only ZadurCore needs of them is `package`, what the app needs is `public`.
 - **Ported to libgit2:** `Git` (the subset that's needed) → `GitRepository`; `Book.saveVersion` → `MobileBook.saveVersion`; a reduced `Sync`.
 
-For a real app, split ZadurCore into a portable part (Crea format, scenes, manifest, wiki model, typography, text statistics, word diff, statistics from commit trailers) and the git engine behind a small interface. The Mac would keep the git program, iOS would use libgit2, or one day both use libgit2. The Mac's merge rules already are such a part (`Merging.swift`).
+Next: the git engine behind a small interface, so that what `Book` does with versions (saving, a scene's history, snapshots, statistics from commit trailers, experiments) can move into ZadurKit too. The Mac would keep the git program, iOS would use libgit2, or one day both use libgit2. The Mac's merge rules already are such a part (`Merging.swift`).
 
 ## Open questions
 

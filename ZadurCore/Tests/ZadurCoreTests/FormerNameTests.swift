@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// What people have from when Zadur was called Stet keeps working.
 final class FormerNameTests: TempDirTestCase {

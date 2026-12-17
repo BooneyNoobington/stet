@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// Throwaway keys in a temporary folder; nothing is registered anywhere.
 final class KeyTests: TempDirTestCase {

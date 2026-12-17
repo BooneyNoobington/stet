@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// Story time from scene facts, inherited facts, and the timeline (made-up texts).
 final class TimelineTests: TempDirTestCase {

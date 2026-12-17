@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// The Crea names (spec §9.3, §9.6, Appendix B): what Zadur writes now, and what Stet 1.0 wrote,
 /// which is still read.

@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// Writing statistics from the history (made-up texts).
 final class StatsTests: TempDirTestCase {

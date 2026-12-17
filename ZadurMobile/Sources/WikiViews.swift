@@ -1,4 +1,5 @@
 import SwiftUI
+import ZadurKit
 
 /// The book's wiki, as the Mac's wiki window has it: entries by kind (figures, places, terms,
 /// notes), search, and ＋ for a new one. An entry opens in the same stack.

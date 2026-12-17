@@ -2,6 +2,7 @@ import Foundation
 import Security
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// Logging in with a user name and password. Everything runs on this Mac: a git server over HTTP
 /// with a password (as Gitea offers it), a stand-in for ssh that asks for the password like ssh

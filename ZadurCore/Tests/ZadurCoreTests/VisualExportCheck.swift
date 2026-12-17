@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// Not a regular test: with ZADUR_VISUAL_OUT set, writes both PDFs of a sample book there for a
 /// look at the typesetting. Uses the editor's own sample scene (no manuscript text).

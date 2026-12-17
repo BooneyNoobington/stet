@@ -1,6 +1,7 @@
 import UIKit
 import XCTest
 @testable import ZadurMobile
+import ZadurKit
 
 /// The book's text follows iOS's text size, times the writer's own factor.
 @MainActor

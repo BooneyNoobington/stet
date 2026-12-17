@@ -250,6 +250,11 @@ public struct MergeConflict: Identifiable, Equatable {
     public let kind: Kind
     public var id: String { path }
 
+    public init(path: String, kind: Kind) {
+        self.path = path
+        self.kind = kind
+    }
+
     public var sceneID: String? {
         guard path.hasPrefix(SceneFile.folder + "/"), path.hasSuffix(".md") else { return nil }
         return String(path.dropFirst(SceneFile.folder.count + 1).dropLast(3))
@@ -321,7 +326,7 @@ extension SceneFile {
     /// one side changed it. The title block sits right above the first paragraph, so a title
     /// change on one side and an edit of the opening on the other would otherwise collide.
     /// `bothChangedProse`: the prose still has to be merged as text (`scene` has `ours`).
-    static func mergingParts(base: SceneFile?, ours: SceneFile, theirs: SceneFile) -> (scene: SceneFile, bothChangedProse: Bool) {
+    public static func mergingParts(base: SceneFile?, ours: SceneFile, theirs: SceneFile) -> (scene: SceneFile, bothChangedProse: Bool) {
         var merged = SceneFile.mergingFrontMatter(base: base, ours: ours, theirs: theirs)
         if ours.body == theirs.body || base?.body == theirs.body {
             merged.body = ours.body

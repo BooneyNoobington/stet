@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ZadurKit
 
 /// iOS's spelling dictionaries for one open book, with the Mac's rules (`SpellingRules`): the
 /// book's words and the wiki's names count as right, comments aren't checked, and German books

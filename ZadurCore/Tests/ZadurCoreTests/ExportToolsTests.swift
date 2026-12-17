@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// Pandoc and Typst on demand. The archives here are made up (a tiny script per "tool"); the real
 /// releases are only fetched with ZADUR_LIVE_TOOLS=1.

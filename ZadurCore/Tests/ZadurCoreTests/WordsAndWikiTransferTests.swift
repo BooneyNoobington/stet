@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// The book's spelling word list, and taking a wiki along into another book.
 final class WordsAndWikiTransferTests: TempDirTestCase {

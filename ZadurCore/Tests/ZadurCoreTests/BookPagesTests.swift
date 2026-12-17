@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// Licence, copyright statement and book pages (Crea §3.3, §3.4): read, written, merged, exported.
 extension ExportTests {

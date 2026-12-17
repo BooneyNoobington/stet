@@ -3,6 +3,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 @testable import ZadurMobile
+import ZadurKit
 
 /// The shelf reads a cover with as many pixels as its place has on the screen, across and down,
 /// so it's sharp on an iPhone (3 pixels to the point) and an iPad (2), whatever its shape.

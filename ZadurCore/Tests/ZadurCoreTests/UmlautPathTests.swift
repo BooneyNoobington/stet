@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// Books in folders with umlauts, in both ways they can be spelled (ä as one character, or
 /// a + ¨ as macOS passes paths to programs): git works on them, and the health check doesn't

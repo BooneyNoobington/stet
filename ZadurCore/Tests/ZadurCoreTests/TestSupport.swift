@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 /// A fresh temporary directory per test, removed afterwards.
 class TempDirTestCase: XCTestCase {

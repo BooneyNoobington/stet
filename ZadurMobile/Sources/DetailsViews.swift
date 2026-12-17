@@ -1,4 +1,5 @@
 import SwiftUI
+import ZadurKit
 
 /// What the details sheet edits: a scene's front matter, and its chapter's title and facts and
 /// its part's facts (`manuscript.yaml`). Fact rows hold the book's fields, empty ones included.

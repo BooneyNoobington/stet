@@ -1,5 +1,6 @@
 import XCTest
 @testable import ZadurMobile
+import ZadurKit
 
 /// Merges the books that scripts/test-mobile-merge.sh lets the Mac make and merge (BookMaker's
 /// `merges`), and compares: the phone has to ask the same questions and, given the same

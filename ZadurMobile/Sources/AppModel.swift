@@ -3,6 +3,7 @@ import Observation
 import Security
 import SwiftUI
 import UIKit
+import ZadurKit
 
 struct SceneRow: Identifiable, Hashable {
     let id: String

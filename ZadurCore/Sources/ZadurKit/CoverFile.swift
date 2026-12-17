@@ -74,7 +74,7 @@ public enum CoverFile {
     }
 
     /// The image as JPEG, upright and at most `maxPixels`.
-    static func jpeg(from image: URL) throws -> Data {
+    package static func jpeg(from image: URL) throws -> Data {
         guard let picture = Self.image(from: image) else { throw CoverError.unreadable(image.lastPathComponent) }
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {

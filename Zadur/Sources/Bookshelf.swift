@@ -1,13 +1,11 @@
 import ImageIO
 import SwiftUI
-#if canImport(ZadurCore)
-import ZadurCore
-#endif
+import ZadurKit
 
 // MARK: - The shelf, shared by the Mac's start screen and Zadur mobile's library
 //
-// Zadur mobile compiles this file into itself (project.yml), as it does with ZadurCore's files;
-// so it uses nothing but SwiftUI, ImageIO and `CoverFile`.
+// Zadur mobile compiles this file into itself (project.yml), so it uses nothing but SwiftUI,
+// ImageIO and ZadurKit (`CoverFile`).
 
 /// What the shelf needs to know about a book.
 protocol ShelfBook {

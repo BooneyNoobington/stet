@@ -1,6 +1,7 @@
 import PDFKit
 import XCTest
 @testable import ZadurCore
+@testable import ZadurKit
 
 final class TypographyTests: XCTestCase {
     func t(_ text: String, _ quotes: ExportQuotes = .de) -> String { Typography.apply(text, quotes: quotes) }

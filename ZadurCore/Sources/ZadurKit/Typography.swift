@@ -45,13 +45,6 @@ public enum Typography {
     static let singleMarks: Set<Character> = ["'", "‚", "‘", "’", "›", "‹"]
     static let apostrophe: Character = "’"
 
-    /// For exports: typographic quotes (see `quotes(_:style:)`), dashes between spaces and
-    /// ellipses — the same rules as typing in the editor.
-    public static func apply(_ text: String, quotes: ExportQuotes) -> String {
-        guard let style = quotes.style else { return text }
-        return self.quotes(dashesAndEllipses(text), style: style)
-    }
-
     /// Every quotation mark in one style: straight ones and typographic ones of any style. Whether
     /// a mark opens or closes depends on what comes before it, as when typing (emphasis stars
     /// don't count; after `>`, as in `>"Ja"` or a comment `{>>"…`, it opens). A single mark is an apostrophe inside a word (geht's), after a word when no
@@ -135,7 +128,7 @@ public enum Typography {
     }
 
     /// `--` between spaces becomes a dash, `...` an ellipsis.
-    static func dashesAndEllipses(_ text: String) -> String {
+    package static func dashesAndEllipses(_ text: String) -> String {
         let chars = Array(text)
         var out = ""
         out.reserveCapacity(text.utf8.count)
