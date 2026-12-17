@@ -483,6 +483,19 @@ creative_writing_app/
 
 The Xcode project is generated from `project.yml` by XcodeGen, so it stays reviewable as text. The app is `io.github.booneynoobington.stet` (after the GitHub account; the extensions are `….thumbnail` and `….preview`) and declares the book types `io.github.crea-format.book` (`.crea`) and `io.github.booneynoobington.stet.book` (`.stet`, §2a), conforming to `com.apple.package`. The identifier is the former name's, on purpose (§2a). Until November 2026 it was `local.stet.Stet`; on its first start the app copies the old settings once (`SettingsMigration`). The version lives in `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` in `project.yml`.
 
+### ZadurKit and the git engine
+
+Both apps should decide the same things the same way: what a version's message says, how two versions of a book merge, which scenes a book has. So that logic lives once, in **ZadurKit** (since 2026-12-17), and each app's git does only git: the Mac runs the git program (`Git`), Zadur mobile uses libgit2 (`GitRepository`). ZadurKit has the Crea format, the merge rules (`Merging.swift`) and the version message (`VersionMessage`: subject and `Crea-` trailers, used by `Book.saveVersion` and `MobileBook.saveVersion`). `scripts/test-mobile-merge.sh` checks that both sides come out the same, byte for byte.
+
+Next, the parts of `Book` that work with versions move to ZadurKit, behind a `GitEngine` protocol with what both engines can do: the current branch and commit, a ref's commit, refs by pattern, changed paths, a file at a commit, a log (for a path, with trailers), committing the working tree, a commit of the working tree on a hidden ref without touching the index (snapshots), setting and deleting refs, merge base and ahead/behind, creating and switching branches, tags. `Git.Commit` and `GitRepository.Commit` become one `GitCommit`. The protocol is async; libgit2's side runs its calls on its serial queue. In this order, as Zadur mobile needs them:
+
+1. A scene's history and snapshots (`Book.history(ofScene:)`, `Book.snapshot`; the device has its own today).
+2. Statistics from the commit trailers and the timeline (`Stats.swift`, `Timeline.swift`).
+3. Experiments and milestones (`Experiments.swift`, `Adoption.swift`): branches, switching, adopting with the merge rules, tags.
+4. Signing and timestamps (`Proofs.swift`), once the device can sign (sshsig with CryptoKit).
+
+Sync stays each app's own: logins, fetch and push differ too much (the git program with askpass and keychains on the Mac, libgit2 with HTTPS logins on the device), but both bring in the server's versions with the shared merge rules.
+
 ## 17. Roadmap
 
 Built (Nov 2026): (1) the core: package format, navigator, editor, Save = commit, autosave, snapshots, history with per-scene diff and restore; (2) experiments: start, switch, adopt, adopt scenes, shelve, milestones; (3) comments and TODOs, the feedback inbox, export, backups, server sync; (4) the wiki, quick facts, signing and timestamps. Also built: statistics, `.docx` comment import, the timeline and the graphical history. Zadur mobile followed in December 2026.

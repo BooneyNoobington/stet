@@ -192,81 +192,26 @@ extension Book {
         public let wordsDelta: Int
     }
 
-    /// Commits everything as a new version. Returns nil when nothing changed since the last one.
-    /// `subject` replaces the generated description (the word delta is still appended).
+    /// Commits everything as a new version, with the message both apps write (`VersionMessage`).
+    /// Returns nil when nothing changed since the last one. `subject` replaces the generated
+    /// description (the word delta is still appended).
     public func saveVersion(activeMinutes: Int? = nil, subject customSubject: String? = nil, extraTrailers: [String] = []) async throws -> SaveResult? {
         guard await git.resolve("MERGE_HEAD") == nil else { throw ExperimentError.adoptionInProgress }
         let changed = try await git.changedPaths()
         guard !changed.isEmpty else { return nil }
-
-        var edited: [String] = [], added: [String] = [], removed: [String] = []
-        var delta = 0
-        var structureChanged = false
-        var feedbackChanged = false
-        var wikiChanged = false
-        var signersChanged = false
-        var touchedScenes: [String] = []
-
-        var wordsChanged = false
-        for path in Set(changed).sorted() {
-            if path == Manifest.fileName {
-                // Only the spelling word list changed? Then say so instead of "Struktur geändert".
-                let before = await git.show(Manifest.fileName, at: "HEAD").flatMap { try? Manifest.parse(String(decoding: $0, as: UTF8.self)) }
-                var comparable = manifest
-                comparable.words = before?.words
-                if let before, comparable == before { wordsChanged = true } else { structureChanged = true }
-                continue
-            }
-            if path.hasPrefix(FeedbackEntry.folder + "/") { feedbackChanged = true; continue }
-            if path.hasPrefix(WikiEntry.folder + "/") { wikiChanged = true; continue }
-            if path.hasPrefix(Self.signersFolder + "/") { signersChanged = true; continue }
-            guard path.hasPrefix(Self.scenesFolder + "/"), path.hasSuffix(".md") else { continue }
-            let id = String(path.dropFirst(Self.scenesFolder.count + 1).dropLast(3))
-            touchedScenes.append(id)
-
-            let before = await git.show(path, at: "HEAD").map { SceneFile.parse(id: id, text: String(decoding: $0, as: UTF8.self)) }
-            let now = try? readScene(id)
-            delta += (now.map { TextStats.words(in: $0.body) } ?? 0) - (before.map { TextStats.words(in: $0.body) } ?? 0)
-
-            switch (before, now) {
-            case (nil, let now?): added.append(now.displayTitle)
-            case (let before?, nil): removed.append(before.displayTitle)
-            case (_, let now?): edited.append(now.displayTitle)
-            default: break
-            }
-        }
-
-        var parts: [String] = []
-        if !edited.isEmpty { parts.append("Bearbeitet: " + Self.list(edited)) }
-        if !added.isEmpty { parts.append("Neu: " + Self.list(added)) }
-        if !removed.isEmpty { parts.append("Entfernt: " + Self.list(removed)) }
-        if structureChanged { parts.append("Struktur geändert") }
-        if feedbackChanged { parts.append("Feedback") }
-        if wikiChanged { parts.append("Wiki") }
-        if signersChanged { parts.append("Signatur-Schlüssel") }
-        if wordsChanged { parts.append("Wörterbuch") }
-        if parts.isEmpty { parts.append("Sonstige Änderungen") }
-        if let customSubject { parts = [customSubject] }
-        if delta != 0 { parts.append(Self.signed(delta) + " Wörter") }
-        let subject = parts.joined(separator: " · ")
-
-        var trailers = ["Crea-Words: \(totalWords())", "Crea-Words-Delta: \(Self.signed(delta))"]
-        if let activeMinutes, activeMinutes > 0 { trailers.append("Crea-Active-Minutes: \(activeMinutes)") }
-        if !touchedScenes.isEmpty { trailers.append("Crea-Scenes: \(touchedScenes.joined(separator: ","))") }
-        trailers += extraTrailers
+        var before: [String: Data] = [:]
+        for path in VersionMessage.comparedPaths(changed) { before[path] = await git.show(path, at: "HEAD") }
+        let message = VersionMessage(
+            changed: changed, manifest: manifest, before: before, scene: { try? readScene($0) }, totalWords: totalWords(),
+            activeMinutes: activeMinutes, subject: customSubject, extraTrailers: extraTrailers
+        )
 
         let identity = await git.identityArguments(fallbackName: manifest.authors.first ?? "Zadur")
-        let commit = try await git.commitAll(message: subject + "\n\n" + trailers.joined(separator: "\n") + "\n", identity: identity)
-        return SaveResult(commit: commit, subject: subject, wordsDelta: delta)
+        let commit = try await git.commitAll(message: message.text, identity: identity)
+        return SaveResult(commit: commit, subject: message.subject, wordsDelta: message.wordsDelta)
     }
 
-    public static func list(_ titles: [String]) -> String {
-        let quoted = titles.map { "„\($0)“" }
-        guard quoted.count > 3 else { return quoted.joined(separator: ", ") }
-        return quoted.prefix(2).joined(separator: ", ") + " und \(quoted.count - 2) weitere"
-    }
-
-    static func signed(_ n: Int) -> String { n > 0 ? "+\(n)" : "\(n)" }
+    public static func list(_ titles: [String]) -> String { VersionMessage.list(titles) }
 }
 
 // MARK: - Safety-net snapshots

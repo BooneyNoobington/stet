@@ -136,81 +136,24 @@ final class MobileBook {
         let wordsDelta: Int
     }
 
-    /// Commits everything as a new version, with the Mac's message: a subject such as
-    /// `Bearbeitet: „Am Steg“ · +12 Wörter` and the trailers `Crea-Words`, `Crea-Words-Delta`,
-    /// `Crea-Active-Minutes` and `Crea-Scenes`. Returns nil when nothing changed.
-    /// (Port of ZadurCore's `Book.saveVersion`.)
+    /// Commits everything as a new version, with the Mac's message (`VersionMessage`): a subject
+    /// such as `Bearbeitet: „Am Steg“ · +12 Wörter` and the `Crea-` trailers. Returns nil when
+    /// nothing changed.
     func saveVersion(author: Author? = nil, activeMinutes: Int? = nil) throws -> SaveResult? {
         let changed = try repository.changedPaths()
         guard !changed.isEmpty else { return nil }
-
-        var edited: [String] = [], added: [String] = [], removed: [String] = []
-        var delta = 0
-        var structureChanged = false, feedbackChanged = false, wikiChanged = false
-        var signersChanged = false, wordsChanged = false
-        var touchedScenes: [String] = []
-
-        for path in Set(changed).sorted() {
-            if path == Manifest.fileName {
-                // Only the spelling word list changed? Then say so instead of "Struktur geändert".
-                let before = repository.contents(of: Manifest.fileName).flatMap { try? Manifest.parse(String(decoding: $0, as: UTF8.self)) }
-                var comparable = manifest
-                comparable.words = before?.words
-                if let before, comparable == before { wordsChanged = true } else { structureChanged = true }
-                continue
-            }
-            if path.hasPrefix("feedback/") { feedbackChanged = true; continue }
-            if path.hasPrefix("wiki/") { wikiChanged = true; continue }
-            if path.hasPrefix("signers/") { signersChanged = true; continue }
-            guard path.hasPrefix(Self.scenesFolder + "/"), path.hasSuffix(".md") else { continue }
-            let id = String(path.dropFirst(Self.scenesFolder.count + 1).dropLast(3))
-            touchedScenes.append(id)
-
-            let before = repository.contents(of: path).map { SceneFile.parse(id: id, text: String(decoding: $0, as: UTF8.self)) }
-            let now = try? readScene(id)
-            delta += (now.map { TextStats.words(in: $0.body) } ?? 0) - (before.map { TextStats.words(in: $0.body) } ?? 0)
-            switch (before, now) {
-            case (nil, let now?): added.append(now.displayTitle)
-            case (let before?, nil): removed.append(before.displayTitle)
-            case (_, let now?): edited.append(now.displayTitle)
-            default: break
-            }
-        }
-
-        var parts: [String] = []
-        if !edited.isEmpty { parts.append("Bearbeitet: " + Self.list(edited)) }
-        if !added.isEmpty { parts.append("Neu: " + Self.list(added)) }
-        if !removed.isEmpty { parts.append("Entfernt: " + Self.list(removed)) }
-        if structureChanged { parts.append("Struktur geändert") }
-        if feedbackChanged { parts.append("Feedback") }
-        if wikiChanged { parts.append("Wiki") }
-        if signersChanged { parts.append("Signatur-Schlüssel") }
-        if wordsChanged { parts.append("Wörterbuch") }
-        if parts.isEmpty { parts.append("Sonstige Änderungen") }
-        if delta != 0 { parts.append(Self.signed(delta) + " Wörter") }
-        let subject = parts.joined(separator: " · ")
-
-        var trailers = ["Crea-Words: \(totalWords())", "Crea-Words-Delta: \(Self.signed(delta))"]
-        if let activeMinutes, activeMinutes > 0 { trailers.append("Crea-Active-Minutes: \(activeMinutes)") }
-        if !touchedScenes.isEmpty { trailers.append("Crea-Scenes: \(touchedScenes.joined(separator: ","))") }
-
-        let commit = try repository.commitAll(
-            message: subject + "\n\n" + trailers.joined(separator: "\n") + "\n",
-            author: author ?? fallbackAuthor
+        var before: [String: Data] = [:]
+        for path in VersionMessage.comparedPaths(changed) { before[path] = repository.contents(of: path) }
+        let message = VersionMessage(
+            changed: changed, manifest: manifest, before: before, scene: { try? readScene($0) },
+            totalWords: totalWords(), activeMinutes: activeMinutes
         )
-        return SaveResult(commit: commit, subject: subject, wordsDelta: delta)
+        let commit = try repository.commitAll(message: message.text, author: author ?? fallbackAuthor)
+        return SaveResult(commit: commit, subject: message.subject, wordsDelta: message.wordsDelta)
     }
 
     /// Until the writer has said who they are: the book's first author, as on the Mac.
     var fallbackAuthor: Author { .fallback(manifest.authors.first ?? "Zadur") }
-
-    static func list(_ titles: [String]) -> String {
-        let quoted = titles.map { "„\($0)“" }
-        guard quoted.count > 3 else { return quoted.joined(separator: ", ") }
-        return quoted.prefix(2).joined(separator: ", ") + " und \(quoted.count - 2) weitere"
-    }
-
-    static func signed(_ n: Int) -> String { n > 0 ? "+\(n)" : "\(n)" }
 
     // MARK: Server
 
