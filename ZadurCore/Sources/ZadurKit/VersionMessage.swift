@@ -104,4 +104,14 @@ public struct VersionMessage: Equatable {
     }
 
     public static func signed(_ n: Int) -> String { n > 0 ? "+\(n)" : "\(n)" }
+
+    /// The version that completes adopting a whole experiment: both histories as parents.
+    public static func adopted(experiment name: String, branch: String, tip: String, words: Int) -> String {
+        "Experiment „\(name)“ übernommen\n\nCrea-Words: \(words)\nCrea-Adopted-From: \(branch) \(tip)\n"
+    }
+
+    /// The version that merges the server's main version (`upstream`, e.g. `origin/main`) with this one's.
+    public static func merged(upstream: String, tip: String, words: Int) -> String {
+        "Mit dem Server zusammengeführt\n\nCrea-Words: \(words)\nCrea-Merged-From: \(upstream) \(tip)\n"
+    }
 }

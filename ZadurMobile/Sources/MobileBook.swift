@@ -139,14 +139,14 @@ final class MobileBook {
     /// Commits everything as a new version, with the Mac's message (`VersionMessage`): a subject
     /// such as `Bearbeitet: „Am Steg“ · +12 Wörter` and the `Crea-` trailers. Returns nil when
     /// nothing changed.
-    func saveVersion(author: Author? = nil, activeMinutes: Int? = nil) throws -> SaveResult? {
+    func saveVersion(author: Author? = nil, activeMinutes: Int? = nil, subject: String? = nil, extraTrailers: [String] = []) throws -> SaveResult? {
         let changed = try repository.changedPaths()
         guard !changed.isEmpty else { return nil }
         var before: [String: Data] = [:]
         for path in VersionMessage.comparedPaths(changed) { before[path] = repository.contents(of: path) }
         let message = VersionMessage(
             changed: changed, manifest: manifest, before: before, scene: { try? readScene($0) },
-            totalWords: totalWords(), activeMinutes: activeMinutes
+            totalWords: totalWords(), activeMinutes: activeMinutes, subject: subject, extraTrailers: extraTrailers
         )
         let commit = try repository.commitAll(message: message.text, author: author ?? fallbackAuthor)
         return SaveResult(commit: commit, subject: message.subject, wordsDelta: message.wordsDelta)
@@ -163,12 +163,16 @@ final class MobileBook {
         case fastForwarded(versions: Int)
         case merged(commit: String)
         /// Both sides changed the same places: the writer decides. Nothing has changed here yet.
-        case undecided(ServerMerge)
+        case undecided(BookMerge)
+        /// The main version and the server's both have new versions while an experiment is
+        /// open: they come together once the main version is open again.
+        case mainWaits
     }
 
     struct SyncResult {
         var saved: SaveResult?
         var integration: Integration = .upToDate
+        var experiments = BookVersions.ExperimentSync()
         var pushed = false
         var timings: [(String, TimeInterval)] = []
     }
@@ -176,46 +180,98 @@ final class MobileBook {
     /// Where the book is synced; nil while it is only on this device.
     var server: String? { repository.originAddress }
 
-    private var branch: String { repository.currentBranch ?? "main" }
-    private var upstream: String { "refs/remotes/\(GitRepository.remoteName)/\(branch)" }
+    /// The main version's branch (`main`, or `master` in older books), as `BookVersions.mainBranch`.
+    var mainBranch: String {
+        for candidate in ["main", "master"] where repository.resolve("refs/heads/\(candidate)") != nil { return candidate }
+        return repository.currentBranch ?? "main"
+    }
 
-    /// Like the Mac's sync, reduced to the main version: save what's new here, fetch, bring in
-    /// the server's versions (fast-forward or merge), send what's new here. With `.undecided`
-    /// nothing is sent yet.
-    func sync(author: Author? = nil, activeMinutes: Int? = nil, credentials: GitCredentials, device: String = DeviceID.current) throws -> SyncResult {
+    private var upstream: String { "refs/remotes/\(GitRepository.remoteName)/\(mainBranch)" }
+
+    /// The refs the server had at the last fetch (`refs/heads/…`, `refs/tags/…`): which
+    /// milestones it still lacks.
+    private var serverRefs: Set<String>?
+
+    /// What ZadurKit does with the book's versions, on this book's own repository handle (the
+    /// app's git queue keeps the calls apart).
+    func versions(author: Author? = nil) -> BookVersions {
+        BookVersions(engine: LibGit2Engine(repository, author: author))
+    }
+
+    /// Runs `work` on the app's git queue, where all of the book's git work happens.
+    func onQueue<T>(_ work: @escaping () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            LibGit2Engine.queue.async { continuation.resume(with: Result { try work() }) }
+        }
+    }
+
+    /// The Mac's sync: save what's new here, fetch, bring in the server's main version
+    /// (fast-forward or merge) and its experiments (ZadurKit's rules), send what's new here.
+    /// With `.undecided` nothing is sent yet.
+    func sync(author: Author? = nil, activeMinutes: Int? = nil, credentials: GitCredentials, device: String = DeviceID.current) async throws -> SyncResult {
         var result = SyncResult()
-        result.saved = try Self.measure("Version", &result.timings) { try saveVersion(author: author, activeMinutes: activeMinutes) }
-        try Self.measure("Holen", &result.timings) { try repository.fetch(context: RemoteContext(credentials: credentials)) }
-        result.integration = try Self.measure("Einarbeiten", &result.timings) { try integrate(author: author) }
+        var start = Date()
+        func lap(_ label: String) {
+            result.timings.append((label, Date().timeIntervalSince(start)))
+            start = Date()
+        }
+        result.saved = try await onQueue { try self.saveVersion(author: author, activeMinutes: activeMinutes) }
+        lap("Version")
+        serverRefs = try await onQueue { try self.repository.fetch(context: RemoteContext(credentials: credentials)) }
+        lap("Holen")
+        result.integration = try await onQueue { try self.integrate(author: author) }
+        let versions = versions(author: author)
+        result.experiments = try await versions.integrateExperiments(remote: GitRepository.remoteName, current: await versions.currentBranch()) {
+            _ = try await self.onQueue { try self.saveVersion(author: author) }
+        }
+        if result.experiments.movedCurrent { try reload() }
+        lap("Einarbeiten")
         if case .undecided = result.integration { return result }
-        let start = Date()
-        result.pushed = try push(credentials: credentials, device: device)
-        if result.pushed { result.timings.append(("Senden", Date().timeIntervalSince(start))) }
+        result.pushed = try await push(credentials: credentials, device: device)
+        if result.pushed { lap("Senden") }
         return result
     }
 
-    /// Brings in the server's versions, as far as they go without asking the writer. (Save a
-    /// version first.)
+    /// Brings in the server's main version, as far as it goes without asking the writer. (Save
+    /// a version first.) While an experiment is open, only a main version that is simply behind
+    /// moves forward.
     func integrate(author: Author? = nil) throws -> Integration {
-        guard let ours = repository.resolve("HEAD"), let theirs = repository.resolve(upstream),
-              let (ahead, behind) = repository.aheadBehind("HEAD", upstream), behind > 0
+        let main = mainBranch
+        guard let theirs = repository.resolve(upstream),
+              let (ahead, behind) = repository.aheadBehind("refs/heads/\(main)", upstream), behind > 0
         else { return .upToDate }
+        guard repository.currentBranch == main else {
+            guard ahead == 0 else { return .mainWaits }
+            try repository.setReference("refs/heads/\(main)", to: theirs)
+            return .fastForwarded(versions: behind)
+        }
+        guard let ours = repository.resolve("HEAD") else { return .upToDate }
         if ahead == 0 {
             try repository.moveForward(to: theirs, note: "Zadur: vom Server übernommen")
             try reload()
             return .fastForwarded(versions: behind)
         }
-        let merge = try ServerMerge(repository, ours: ours, theirs: theirs, upstream: "\(GitRepository.remoteName)/\(branch)")
+        let merge = try BookMerge(repository, ours: ours, theirs: theirs, source: .server(upstream: "\(GitRepository.remoteName)/\(main)"))
         guard merge.conflicts.isEmpty else { return .undecided(merge) }
         return .merged(commit: try finish(merge, MergeDecisions(), author: author))
     }
 
     /// Makes the merge the book's next version.
-    func finish(_ merge: ServerMerge, _ decisions: MergeDecisions, author: Author? = nil) throws -> String {
+    func finish(_ merge: BookMerge, _ decisions: MergeDecisions, author: Author? = nil) throws -> String {
         let commit = try merge.finish(decisions, author: author ?? fallbackAuthor)
         MergeNotes(book: url).forget()
         try reload()
         return commit
+    }
+
+    /// Adopting a whole experiment into the main version, which is open: merged in memory by
+    /// the Mac's rules, as with the server. Nil if the main version has it all already.
+    func adoption(of branch: String, named name: String) throws -> BookMerge? {
+        guard let ours = repository.resolve("HEAD"), let theirs = repository.resolve("refs/heads/\(branch)") else {
+            throw ExperimentError.noSuchVersion(branch)
+        }
+        if repository.isAncestor(theirs, of: ours) { return nil }
+        return try BookMerge(repository, ours: ours, theirs: theirs, source: .experiment(branch: branch, name: name))
     }
 
     /// Gives a book that is only on this device a server, and sends it there with its whole
@@ -226,14 +282,14 @@ final class MobileBook {
         _ = try saveVersion(author: author)
         try repository.addServer(address)
         do {
-            try repository.fetch(context: RemoteContext(credentials: credentials))
+            serverRefs = try repository.fetch(context: RemoteContext(credentials: credentials))
             let there = repository.references(matching: "refs/remotes/\(GitRepository.remoteName)/*")
             if !there.isEmpty {
                 // Only this book, at most as far as it is here.
-                guard there == [upstream], repository.aheadBehind("HEAD", upstream)?.behind == 0 else { throw ConnectError.notEmpty }
+                guard there == [upstream], repository.aheadBehind("refs/heads/\(mainBranch)", upstream)?.behind == 0 else { throw ConnectError.notEmpty }
             }
-            _ = try push(credentials: credentials, device: device)
-            try repository.trackServer(branch)
+            try pushNow(credentials: credentials, device: device)
+            try repository.trackServer(mainBranch)
         } catch {
             try? repository.removeServer()
             throw error
@@ -247,20 +303,42 @@ final class MobileBook {
         let namespace = "refs/zadur/peek"
         defer { for name in repository.references(matching: namespace + "/*") { try? repository.deleteReference(name) } }
         try repository.peek(at: address, into: namespace, context: RemoteContext(credentials: credentials))
-        guard let theirs = repository.resolve("\(namespace)/\(branch)"), let ours = repository.resolve("HEAD"),
+        guard let theirs = repository.resolve("\(namespace)/\(mainBranch)"), let ours = repository.resolve("refs/heads/\(mainBranch)"),
               repository.mergeBase(ours, theirs) != nil
         else { throw ConnectError.otherBook }
         try repository.setServerAddress(address)
     }
 
-    /// Sends what the server doesn't have; false if there's nothing. This device's snapshots go
-    /// along, as the Mac sends its own (Crea spec §9.7); a server may refuse them.
-    func push(credentials: GitCredentials, device: String = DeviceID.current) throws -> Bool {
-        guard repository.aheadBehind("HEAD", upstream)?.ahead ?? 1 > 0 else { return false }
-        var refspecs = ["refs/heads/\(branch):refs/heads/\(branch)"]
+    /// Sends what the server doesn't have, as the Mac does (`BookVersions.pushSpecs`): every
+    /// branch that is new here or ahead, experiments shelved here, milestones the server lacks,
+    /// this device's snapshots (Crea spec §9.7; a server may refuse them). False if there was
+    /// nothing but snapshots to send.
+    func push(credentials: GitCredentials, device: String = DeviceID.current) async throws -> Bool {
+        let specs = await versions().pushSpecs(remote: GitRepository.remoteName, device: device)
+        return try await onQueue { try self.send(specs, credentials: credentials) }
+    }
+
+    /// `push`, already on the git queue (for `connect`).
+    private func pushNow(credentials: GitCredentials, device: String) throws {
+        // Only what `pushSpecs` would say for a server that has nothing yet.
+        var specs = repository.references(matching: "refs/heads/*").map { "\($0):\($0)" }
         let snapshots = Snapshots.ref(device: device)
-        if repository.resolve(snapshots) != nil { refspecs.append("+\(snapshots):\(snapshots)") }
-        try repository.push(refspecs, context: RemoteContext(credentials: credentials))
+        if repository.resolve(snapshots) != nil { specs.append("+\(snapshots):\(snapshots)") }
+        _ = try send(specs, credentials: credentials)
+    }
+
+    private func send(_ specs: [String], credentials: GitCredentials) throws -> Bool {
+        // Milestones (tags) the server didn't have at the last fetch; without one, all of them
+        // (the server keeps what it has).
+        let tags = repository.references(matching: "refs/tags/*").filter { serverRefs?.contains($0) != true }
+        let all = specs + tags.map { "\($0):\($0)" }
+        let news = all.filter { !$0.contains("refs/crea/") }
+        guard !news.isEmpty else {
+            if !all.isEmpty { try repository.push(all, context: RemoteContext(credentials: credentials)) }
+            return false
+        }
+        try repository.push(all, context: RemoteContext(credentials: credentials))
+        serverRefs?.formUnion(tags)
         return true
     }
 

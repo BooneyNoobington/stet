@@ -198,8 +198,8 @@ extension Book {
 
         let tip = await git.resolve("MERGE_HEAD") ?? ""
         let message = info.fromServer
-            ? "Mit dem Server zusammengeführt\n\nCrea-Words: \(totalWords())\nCrea-Merged-From: \(info.branch) \(tip)\n"
-            : "Experiment „\(info.name)“ übernommen\n\nCrea-Words: \(totalWords())\nCrea-Adopted-From: \(info.branch) \(tip)\n"
+            ? VersionMessage.merged(upstream: info.branch, tip: tip, words: totalWords())
+            : VersionMessage.adopted(experiment: info.name, branch: info.branch, tip: tip, words: totalWords())
         let identity = await git.identityArguments(fallbackName: manifest.authors.first ?? "Zadur")
         try await git.run(["add", "--all"])
         try await git.run(identity + ["commit", "--quiet", "--file=-"], input: Data(message.utf8))
@@ -225,20 +225,12 @@ extension Book {
         let main = await mainBranch()
         if await currentBranch() != main { try await switchTo(main) } else { _ = try await saveVersion() }
 
-        let theirs = await manifest(at: branch)
-        var titles: [String] = []
-        for id in ids {
-            guard let data = await git.show(Self.scenePath(id), at: branch) else { continue }
+        let adoption = await versions.scenesToAdopt(ids, from: branch)
+        for (id, data) in adoption.scenes {
             try data.write(to: sceneURL(id), options: .atomic)
-            titles.append(SceneFile.parse(id: id, text: String(decoding: data, as: UTF8.self)).displayTitle)
             guard !manifest.sceneIDs.contains(id) else { continue }
-            try updateManifest { $0.place(id, like: theirs) }
+            try updateManifest { $0.place(id, like: adoption.structure) }
         }
-        let name = await displayName(ofBranch: branch)
-        let tip = await git.resolve(branch) ?? ""
-        return try await saveVersion(
-            subject: "Aus Experiment „\(name)“ übernommen: " + Self.list(titles),
-            extraTrailers: ["Crea-Adopted-From: \(branch) \(tip)"]
-        )
+        return try await saveVersion(subject: adoption.subject, extraTrailers: adoption.trailers)
     }
 }

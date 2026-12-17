@@ -134,8 +134,14 @@ extension BookSession {
 
     // MARK: - Adopting
 
+    /// What an experiment changed. For the open one, what's written since its last version is
+    /// saved first (adopting would save it anyway), so the overview shows it.
     func changes(in experiment: Experiment) async -> ExperimentChanges? {
-        try? await book.changes(in: experiment.branch)
+        if experiment.branch == branch {
+            await persist()
+            if !((try? await book.git.changedPaths()) ?? []).isEmpty { await saveVersion() }
+        }
+        return try? await book.changes(in: experiment.branch)
     }
 
     func adoptAll(_ experiment: Experiment) async {

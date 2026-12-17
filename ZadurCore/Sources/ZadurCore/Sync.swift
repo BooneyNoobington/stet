@@ -315,71 +315,20 @@ extension Book {
         return try await merge("\(Self.remoteName)/\(main)")
     }
 
-    enum Relation: Equatable { case same, ahead(Int), behind(Int), diverged }
+    typealias Relation = BookVersions.Relation
 
     func relation(_ local: String, _ remote: String) async throws -> Relation {
-        let counts = try await git.run(["rev-list", "--left-right", "--count", "\(local)...\(remote)"]).string
-            .split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
-        guard counts.count == 2 else { return .same }
-        switch (counts[0], counts[1]) {
-        case (0, 0): return .same
-        case (let ahead, 0): return .ahead(ahead)
-        case (0, let behind): return .behind(behind)
-        default: return .diverged
-        }
+        await versions.relation(local, remote)
     }
 
+    /// Experiments (and shelved ones) from other devices, by ZadurKit's rules.
     private func integrateExperiments(current: String, result: inout SyncResult) async throws {
-        let remote = Self.remoteName
-        let remoteRefs = await git.refs(matching: "refs/remotes/\(remote)/\(Self.experimentPrefix.dropLast())")
-            + (await git.refs(matching: "refs/remotes/\(remote)/\(Self.shelvedPrefix.dropLast())"))
-        for remoteRef in remoteRefs {
-            let branch = String(remoteRef.dropFirst("refs/remotes/\(remote)/".count))
-            let local = "refs/heads/\(branch)"
-            guard let remoteTip = await git.resolve(remoteRef) else { continue }
-
-            if await git.resolve(local) == nil {
-                // Shelved here, the old name is still on the server: don't bring it back.
-                if branch.hasPrefix(Self.experimentPrefix) {
-                    let shelvedHere = "refs/heads/" + Self.shelvedPrefix + branch.dropFirst(Self.experimentPrefix.count)
-                    if let shelvedTip = await git.resolve(shelvedHere),
-                       (try? await git.run(["merge-base", "--is-ancestor", remoteTip, shelvedTip], allowedStatus: [0, 1]))?.status == 0
-                    {
-                        continue
-                    }
-                }
-                // Shelved on another Mac: the same experiment is still active here.
-                if branch.hasPrefix(Self.shelvedPrefix) {
-                    let active = "refs/heads/" + Self.experimentPrefix + branch.dropFirst(Self.shelvedPrefix.count)
-                    if await git.resolve(active) == remoteTip, active != "refs/heads/\(current)" {
-                        try await git.run(["branch", "--move", String(active.dropFirst("refs/heads/".count)), branch])
-                        continue
-                    }
-                }
-                try await git.run(["branch", "--quiet", branch, remoteTip])
-                result.updatedExperiments.append(branch)
-                continue
-            }
-            var state = try await relation(local, remoteRef)
-            if case .behind = state, branch == current {
-                _ = try await saveVersion()  // pending work here first
-                state = try await relation(local, remoteRef)
-            }
-            switch state {
-            case .behind:
-                if branch == current {
-                    try await git.run(["merge", "--ff-only", "--quiet", remoteRef])
-                    try reload()
-                } else {
-                    try await git.run(["update-ref", local, remoteRef])
-                }
-                result.updatedExperiments.append(branch)
-            case .diverged:
-                result.warnings.append("„\(await displayName(ofBranch: branch))“ wurde auf mehreren Macs bearbeitet und wird erst einmal nicht abgeglichen.")
-            case .same, .ahead:
-                break
-            }
+        let synced = try await versions.integrateExperiments(remote: Self.remoteName, current: current) {
+            _ = try await self.saveVersion()
         }
+        if synced.movedCurrent { try reload() }
+        result.updatedExperiments += synced.updated
+        result.warnings += synced.warnings
     }
 
     /// Notes that travel with the book: version notes and timestamp records.
@@ -401,30 +350,8 @@ extension Book {
 
     private func push(device: String, result: inout SyncResult) async throws {
         let remote = Self.remoteName
-        var specs: [String] = []
-        let branches = await git.refs(matching: "refs/heads")
-        for ref in branches {
-            let name = String(ref.dropFirst("refs/heads/".count))
-            let tracking = "refs/remotes/\(remote)/\(name)"
-            if await git.resolve(tracking) != nil {
-                // Only send what is ahead; behind or diverged branches can't be sent without losing work.
-                guard case .ahead = try await relation(ref, tracking) else { continue }
-            }
-            specs.append("\(ref):\(ref)")
-        }
-        // An experiment shelved here: remove its old name from the server (the work is kept under shelved/).
-        for ref in branches where ref.hasPrefix("refs/heads/" + Self.shelvedPrefix) {
-            let active = Self.experimentPrefix + ref.dropFirst(("refs/heads/" + Self.shelvedPrefix).count)
-            if let remoteTip = await git.resolve("refs/remotes/\(remote)/\(active)"), remoteTip == (await git.resolve(ref)),
-               await git.resolve("refs/heads/\(active)") == nil
-            {
-                specs.append(":refs/heads/\(active)")
-            }
-        }
+        var specs = await versions.pushSpecs(remote: remote, device: device, notes: Self.syncedNotes)
         specs.append("refs/tags/*:refs/tags/*")
-        for notes in Self.syncedNotes where await git.resolve(notes) != nil { specs.append("\(notes):\(notes)") }
-        let snapshot = Self.snapshotRef(device: device)
-        if await git.resolve(snapshot) != nil { specs.append("+\(snapshot):\(snapshot)") }
 
         let output = try await network(["push", "--porcelain", remote] + specs, allowedStatus: [0, 1])
         for line in output.string.split(separator: "\n") where line.hasPrefix("!") {

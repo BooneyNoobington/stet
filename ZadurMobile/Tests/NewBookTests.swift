@@ -66,7 +66,7 @@ final class NewBookTests: XCTestCase {
         XCTAssertEqual(try MobileBook(url: folder.appendingPathComponent("Sommer.crea")).title, "Ein Sommer am See")
     }
 
-    func testConnectSendsTheWholeHistory() throws {
+    func testConnectSendsTheWholeHistory() async throws {
         let book = try newBook()
         try write(book, "Es war der erste warme Tag.\n")
         _ = try book.saveVersion(author: author)
@@ -81,11 +81,12 @@ final class NewBookTests: XCTestCase {
         XCTAssertEqual(try book.repository.log().count, 3)
 
         // From now on it syncs like a book that came from the server.
-        let result = try book.sync(author: author, credentials: GitCredentials())
+        let result = try await book.sync(author: author, credentials: GitCredentials())
         guard case .upToDate = result.integration else { return XCTFail("\(result.integration)") }
         XCTAssertFalse(result.pushed)
         try write(book, "Es war der erste warme Tag. Später.\n")
-        XCTAssertTrue(try book.sync(author: author, credentials: GitCredentials()).pushed)
+        let later = try await book.sync(author: author, credentials: GitCredentials())
+        XCTAssertTrue(later.pushed)
         XCTAssertEqual(try GitRepository.open(server).resolve("refs/heads/main")?.hex, book.repository.headCommit)
     }
 
@@ -106,7 +107,7 @@ final class NewBookTests: XCTestCase {
     }
 
     /// A book that came over SSH goes on over HTTPS: the same book at another address.
-    func testTheServerGetsANewAddressOnlyWhereTheBookIs() throws {
+    func testTheServerGetsANewAddressOnlyWhereTheBookIs() async throws {
         let book = try newBook()
         let old = try server("alt")
         try book.connect(to: old.path, author: author, credentials: GitCredentials())
@@ -129,7 +130,8 @@ final class NewBookTests: XCTestCase {
         try write(book, "Am neuen Ort weitergeschrieben.")
         try book.changeServer(to: moved.path, credentials: GitCredentials())
         XCTAssertEqual(book.server, moved.path)
-        XCTAssertTrue(try book.sync(author: author, credentials: GitCredentials()).pushed)
+        let synced = try await book.sync(author: author, credentials: GitCredentials())
+        XCTAssertTrue(synced.pushed)
         XCTAssertEqual(try GitRepository.open(moved).resolve("refs/heads/main")?.hex, book.repository.headCommit)
         XCTAssertNotEqual(try GitRepository.open(old).resolve("refs/heads/main")?.hex, book.repository.headCommit, "the old server is left alone")
     }

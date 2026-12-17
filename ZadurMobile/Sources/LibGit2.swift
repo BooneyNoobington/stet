@@ -238,7 +238,7 @@ final class GitRepository {
 
     var currentBranch: String? {
         var head: OpaquePointer?
-        guard git_repository_head(&head, pointer) == 0, let head else { return nil }
+        guard git_repository_head_detached(pointer) == 0, git_repository_head(&head, pointer) == 0, let head else { return nil }
         defer { git_reference_free(head) }
         return git_reference_shorthand(head).map { String(cString: $0) }
     }
@@ -491,8 +491,12 @@ final class GitRepository {
 
     // MARK: Server
 
-    /// Fetches the server's branches into `refs/remotes/origin/*` (and its milestones).
-    func fetch(context: RemoteContext) throws {
+    /// Fetches the server's branches into `refs/remotes/origin/*` and its milestones, and
+    /// returns the refs the server has (`refs/heads/…`, `refs/tags/…`). Copies of branches the
+    /// server no longer has go; tags stay (pruning by the tags refspec would take milestones set
+    /// here and not sent yet, which is why the Mac fetches them apart).
+    @discardableResult
+    func fetch(context: RemoteContext) throws -> Set<String> {
         var remote: OpaquePointer?
         try LibGit2.check(git_remote_lookup(&remote, pointer, Self.remoteName), "fetch")
         defer { git_remote_free(remote) }
@@ -500,11 +504,30 @@ final class GitRepository {
         git_fetch_options_init(&options, UInt32(GIT_FETCH_OPTIONS_VERSION))
         context.address = git_remote_url(remote).map { String(cString: $0) }
         context.install(&options.callbacks)
-        options.prune = GIT_FETCH_PRUNE
+        options.prune = GIT_FETCH_NO_PRUNE
         let code = withStrArray(["+refs/heads/*:refs/remotes/\(Self.remoteName)/*", "refs/tags/*:refs/tags/*"]) {
             git_remote_fetch(remote, $0, &options, "fetch")
         }
         try context.check(code, "fetch")
+
+        // What the server said it has, still known after the connection closed.
+        var heads: UnsafeMutablePointer<UnsafePointer<git_remote_head>?>?
+        var count = 0
+        var there = Set<String>()
+        if git_remote_ls(&heads, &count, remote) == 0, let heads {
+            for index in 0..<count {
+                guard let head = heads[index] else { continue }
+                let name = String(cString: head.pointee.name)
+                if !name.hasSuffix("^{}") { there.insert(name) }
+            }
+        }
+        let tracking = "refs/remotes/\(Self.remoteName)/"
+        if there.contains(where: { $0.hasPrefix("refs/heads/") }) {
+            for ref in references(matching: tracking + "*") where ref != tracking + "HEAD" {
+                if !there.contains("refs/heads/" + ref.dropFirst(tracking.count)) { try? deleteReference(ref) }
+            }
+        }
+        return there
     }
 
     /// Fetches the branches at `address` into `<namespace>/*`, without making it the server and
@@ -524,7 +547,12 @@ final class GitRepository {
 
     /// Versions `local` has that `upstream` hasn't, and the other way round.
     func aheadBehind(_ local: String, _ upstream: String) -> (ahead: Int, behind: Int)? {
-        guard var ours = resolve(local), var theirs = resolve(upstream) else { return nil }
+        guard let ours = resolve(local), let theirs = resolve(upstream) else { return nil }
+        return aheadBehind(ours, theirs)
+    }
+
+    func aheadBehind(_ ours: git_oid, _ theirs: git_oid) -> (ahead: Int, behind: Int)? {
+        var ours = ours, theirs = theirs
         var ahead = 0, behind = 0
         guard git_graph_ahead_behind(&ahead, &behind, pointer, &ours, &theirs) == 0 else { return nil }
         return (ahead, behind)
@@ -609,6 +637,109 @@ final class GitRepository {
         git_reference_free(moved)
     }
 
+    // MARK: Branches and tags (experiments and milestones)
+
+    /// `branch.<name>.description`, the writer's name for an experiment.
+    func branchDescription(_ branch: String) -> String? {
+        var config: OpaquePointer?
+        guard git_repository_config_snapshot(&config, pointer) == 0 else { return nil }
+        defer { git_config_free(config) }
+        var value: UnsafePointer<CChar>?
+        guard git_config_get_string(&value, config, "branch.\(branch).description") == 0, let value else { return nil }
+        return String(cString: value)
+    }
+
+    func setBranchDescription(_ branch: String, to text: String) throws {
+        var config: OpaquePointer?
+        try LibGit2.check(git_repository_config(&config, pointer), "config")
+        defer { git_config_free(config) }
+        try LibGit2.check(git_config_set_string(config, "branch.\(branch).description", text), "config")
+    }
+
+    /// A new branch at `revision`; HEAD and the files stay.
+    func createBranch(_ name: String, at revision: String) throws {
+        guard var id = find("\(revision)^{commit}") else { throw LibGit2Error(code: -1, operation: "branch", message: "„\(revision)“ gibt es nicht") }
+        var commit: OpaquePointer?
+        try LibGit2.check(git_commit_lookup(&commit, pointer, &id), "branch")
+        defer { git_commit_free(commit) }
+        var branch: OpaquePointer?
+        try LibGit2.check(git_branch_create(&branch, pointer, name, commit, 0), "branch")
+        git_reference_free(branch)
+    }
+
+    /// Renames a branch and its settings (`git branch --move`); HEAD follows.
+    func renameBranch(_ name: String, to newName: String) throws {
+        var branch: OpaquePointer?
+        try LibGit2.check(git_branch_lookup(&branch, pointer, name, GIT_BRANCH_LOCAL), "branch")
+        defer { git_reference_free(branch) }
+        var moved: OpaquePointer?
+        try LibGit2.check(git_branch_move(&moved, branch, newName, 0), "branch")
+        git_reference_free(moved)
+    }
+
+    /// Puts HEAD on `branch` with its files (`git switch`). Unsaved changes are never
+    /// overwritten (it fails then); where the branch has the same files, they stay.
+    func switchBranch(to branch: String) throws {
+        let ref = "refs/heads/\(branch)"
+        guard var target = resolve(ref) else { throw LibGit2Error(code: -1, operation: "switch", message: "„\(branch)“ gibt es nicht") }
+        if find("HEAD^{tree}")?.hex != find("\(ref)^{tree}")?.hex {
+            var object: OpaquePointer?
+            try LibGit2.check(git_object_lookup(&object, pointer, &target, GIT_OBJECT_COMMIT), "switch")
+            defer { git_object_free(object) }
+            var options = git_checkout_options()
+            git_checkout_options_init(&options, UInt32(GIT_CHECKOUT_OPTIONS_VERSION))
+            options.checkout_strategy = GIT_CHECKOUT_SAFE.rawValue
+            try LibGit2.check(git_checkout_tree(pointer, object, &options), "switch")
+        }
+        try LibGit2.check(git_repository_set_head(pointer, ref), "switch")
+    }
+
+    /// The tags whose names start with `prefix`, newest first. An annotated tag's message
+    /// without a signature, as `git for-each-ref` reads its subject and body.
+    func tags(under prefix: String) -> [GitTag] {
+        let tags = references(matching: "refs/tags/\(prefix)*").compactMap { name -> GitTag? in
+            guard var id = resolve(name) else { return nil }
+            var object: OpaquePointer?
+            guard git_object_lookup(&object, pointer, &id, GIT_OBJECT_ANY) == 0, let object else { return nil }
+            defer { git_object_free(object) }
+            let short = String(name.dropFirst("refs/tags/".count))
+            var commit: OpaquePointer?
+            guard git_object_peel(&commit, object, GIT_OBJECT_COMMIT) == 0, let commit else { return nil }
+            defer { git_object_free(commit) }
+            guard let commitID = git_object_id(commit)?.pointee else { return nil }
+            if git_object_type(object) == GIT_OBJECT_TAG {
+                let tagger = git_tag_tagger(object)
+                let date = tagger.map { Date(timeIntervalSince1970: TimeInterval($0.pointee.when.time)) }
+                    ?? Date(timeIntervalSince1970: TimeInterval(git_commit_time(commit)))
+                var message = git_tag_message(object).map { String(cString: $0) } ?? ""
+                if let signature = message.range(of: "\n-----BEGIN ") { message = String(message[..<signature.lowerBound]) }
+                return GitTag(name: short, commit: commitID.hex, date: date, message: message.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            let message = git_commit_message(commit).map { String(cString: $0) } ?? ""
+            return GitTag(name: short, commit: commitID.hex, date: Date(timeIntervalSince1970: TimeInterval(git_commit_time(commit))),
+                          message: message.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return tags.sorted { ($0.date, $1.name) > ($1.date, $0.name) }
+    }
+
+    /// An annotated tag on `revision`'s commit, by `author`. The message is tidied as `git tag`
+    /// tidies it (no trailing spaces, no lines starting with #).
+    func createTag(_ name: String, at revision: String, message: String, author: Author) throws {
+        guard var id = find("\(revision)^{commit}") else { throw LibGit2Error(code: -1, operation: "tag", message: "„\(revision)“ gibt es nicht") }
+        var target: OpaquePointer?
+        try LibGit2.check(git_object_lookup(&target, pointer, &id, GIT_OBJECT_COMMIT), "tag")
+        defer { git_object_free(target) }
+        var buffer = git_buf()
+        defer { git_buf_dispose(&buffer) }
+        try LibGit2.check(git_message_prettify(&buffer, message, 1, CChar(UInt8(ascii: "#"))), "tag")
+        let tidy = buffer.ptr.map { String(cString: $0) } ?? message
+        var signature: UnsafeMutablePointer<git_signature>?
+        try LibGit2.check(git_signature_now(&signature, author.name, author.email), "tag")
+        defer { git_signature_free(signature) }
+        var tagID = git_oid()
+        try LibGit2.check(git_tag_create(&tagID, pointer, name, target, signature, tidy, 0), "tag")
+    }
+
     func mergeBase(_ a: git_oid, _ b: git_oid) -> git_oid? {
         var a = a, b = b, base = git_oid()
         return git_merge_base(&base, pointer, &a, &b) == 0 ? base : nil
@@ -663,7 +794,7 @@ final class GitRepository {
         var treeID = git_oid()
         try LibGit2.check(git_index_write_tree_to(&treeID, files.index, pointer), "merge")
         let commit = try self.commit(tree: treeID, parents: [ours, theirs], message: message, author: author, onto: nil)
-        try moveForward(to: commit, note: "Zadur: mit dem Server zusammengeführt")
+        try moveForward(to: commit, note: "Zadur: " + (message.components(separatedBy: "\n").first ?? "zusammengeführt"))
         return commit.hex
     }
 
@@ -685,8 +816,9 @@ final class GitRepository {
         context.install(&options.callbacks)
         let code = withStrArray(refspecs) { git_remote_push(remote, $0, &options) }
         try context.check(code, "push")
-        // A server that refuses snapshots keeps nothing from them; they stay on the device (as on the Mac).
-        let rejected = context.rejectedRefs.filter { !$0.hasPrefix("refs/crea/") }
+        // A server that refuses snapshots keeps nothing from them; they stay on the device (as on
+        // the Mac). A milestone of the same name set elsewhere first stays there and here.
+        let rejected = context.rejectedRefs.filter { !$0.hasPrefix("refs/crea/") && !$0.hasPrefix("refs/tags/") }
         if !rejected.isEmpty {
             throw LibGit2Error(code: -1, operation: "push", message: "abgelehnt: " + rejected.joined(separator: ", "))
         }

@@ -31,6 +31,7 @@ struct VersionsSheet: View {
                             Text(version.subject)
                             Text("\(version.author) · \(version.date.formatted(date: .abbreviated, time: .shortened)) · \(String(version.hash.prefix(7)))")
                                 .font(.caption).foregroundStyle(.secondary)
+                            if let milestone = model.milestone(at: version.hash) { MilestoneLabel(milestone: milestone) }
                         }
                     }
                 }
@@ -45,6 +46,7 @@ struct VersionsSheet: View {
 }
 
 private struct SceneVersionRow: View {
+    @Environment(AppModel.self) private var model
     let version: MobileBook.VersionText
 
     var body: some View {
@@ -65,7 +67,22 @@ private struct SceneVersionRow: View {
                 Text(version.commit.subject)
                     .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(2)
+                if let milestone = model.milestone(at: version.commit.hash) { MilestoneLabel(milestone: milestone) }
             }
+        }
+    }
+}
+
+/// A milestone at a version, as the Mac's history shows it: the writer's with a flag, an
+/// export's plainer.
+struct MilestoneLabel: View {
+    let milestone: Milestone
+
+    var body: some View {
+        if milestone.isExport {
+            Label(milestone.name, systemImage: "square.and.arrow.up").font(.caption).foregroundStyle(.secondary)
+        } else {
+            Label(milestone.name, systemImage: "flag.fill").font(.caption.weight(.medium)).foregroundStyle(.purple)
         }
     }
 }

@@ -167,7 +167,7 @@ public enum Exporter {
 }
 
 extension Book {
-    public static let exportPrefix = "export/"
+    public static let exportPrefix = BookVersions.exportTagPrefix
 
     /// Marks the exported version: annotated tag `export/<date>-<format>`.
     func tagExport(_ format: ExportFormat, fileName: String) async throws -> String {
@@ -175,10 +175,9 @@ extension Book {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
         let slug = "\(formatter.string(from: Date()))-\(format.tagName)"
-        let name = Self.exportPrefix + (await uniqueRefName(prefix: Self.exportPrefix, slug: slug, namespace: ["tags/" + Self.exportPrefix]))
+        let name = Self.exportPrefix + (await versions.uniqueName(slug, among: ["tags/" + Self.exportPrefix]))
         let message = "Export: \(format.label)\n\nDatei: \(fileName)\n"
-        let identity = await git.identityArguments(fallbackName: manifest.authors.first ?? "Zadur")
-        try await git.run(identity + ["tag", "--annotate", "--file=-", name, "HEAD"], input: Data(message.utf8))
+        try await git.createTag(name, at: "HEAD", message: message, fallbackName: manifest.authors.first ?? "Zadur")
         return name
     }
 }

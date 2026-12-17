@@ -99,6 +99,72 @@ public protocol GitEngine: AnyObject {
 
     /// Points `name` at `commit`, wherever it pointed before (`git update-ref`).
     func setReference(_ name: String, to commit: String) async throws
+
+    // MARK: Branches and tags (experiments and milestones)
+
+    /// The branch `HEAD` is on, short (`main`, `experiments/x`); nil if it isn't on one.
+    func currentBranch() async -> String?
+
+    /// How many commits each side has that the other doesn't (`git rev-list --left-right
+    /// --count a...b`); nil if either names nothing.
+    func aheadBehind(_ revision: String, _ other: String) async -> (ahead: Int, behind: Int)?
+
+    /// The best common ancestor of two revisions (`git merge-base`).
+    func mergeBase(_ revision: String, _ other: String) async -> String?
+
+    /// The name the writer gave a branch (`branch.<name>.description` in the repository's
+    /// settings, which stay on the device); nil if none.
+    func branchDescription(_ branch: String) async -> String?
+
+    func setBranchDescription(_ branch: String, to text: String) async throws
+
+    /// A new branch at `revision`; HEAD and the files stay as they are.
+    func createBranch(_ name: String, at revision: String) async throws
+
+    /// Renames a branch (`git branch --move`); HEAD follows if it was on it.
+    func renameBranch(_ name: String, to newName: String) async throws
+
+    /// Puts HEAD on `branch` and its files into the working tree (`git switch`). Save first:
+    /// changes are kept only where the branch has the same files, as when it starts here.
+    func switchBranch(to branch: String) async throws
+
+    /// Moves the current branch, the index and the files forward to `commit`, which has to
+    /// build on HEAD (`git merge --ff-only`).
+    func fastForward(to commit: String) async throws
+
+    /// The tags whose names start with `prefix` (e.g. `milestone/`), with the commit each
+    /// stands for, newest first.
+    func tags(under prefix: String) async -> [GitTag]
+
+    /// An annotated tag on `revision`. By the identity the engine knows, else `fallbackName`.
+    func createTag(_ name: String, at revision: String, message: String, fallbackName: String) async throws
+}
+
+/// A tag as `git for-each-ref refs/tags` reads it.
+public struct GitTag: Equatable, Sendable {
+    /// Without `refs/tags/`, e.g. `milestone/An-den-Club`.
+    public let name: String
+    /// The commit it stands for.
+    public let commit: String
+    /// When it was set (an annotated tag's own date), else its commit's.
+    public let date: Date
+    /// An annotated tag's message, trimmed; empty for a lightweight tag.
+    public let message: String
+
+    public init(name: String, commit: String, date: Date, message: String) {
+        self.name = name
+        self.commit = commit
+        self.date = date
+        self.message = message
+    }
+
+    /// The message's first paragraph.
+    public var subject: String { message.components(separatedBy: "\n\n").first?.replacingOccurrences(of: "\n", with: " ") ?? "" }
+    /// What follows the first paragraph.
+    public var body: String {
+        let parts = message.components(separatedBy: "\n\n")
+        return parts.dropFirst().joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 extension GitEngine {

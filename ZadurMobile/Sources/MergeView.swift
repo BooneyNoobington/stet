@@ -1,19 +1,52 @@
 import SwiftUI
 import ZadurKit
 
-/// Where this device and the server changed the same places: the writer decides, passage by
-/// passage. The Mac's `ConflictSheet`, as one page to read through.
+/// What the two sides of a merge are called.
+struct MergeSides {
+    let here: String
+    let there: String
+
+    static func of(_ source: BookMerge.Source?) -> MergeSides {
+        switch source {
+        case .experiment?: MergeSides(here: BookVersions.mainVersionName, there: "Experiment")
+        case .server?, nil: MergeSides(here: MergeView.device, there: "Server")
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var mergeSides = MergeSides.of(nil)
+}
+
+/// Where both sides changed the same places (this device and the server, or the main version
+/// and an experiment being adopted): the writer decides, passage by passage. The Mac's
+/// `ConflictSheet`, as one page to read through.
 struct MergeView: View {
     @Environment(AppModel.self) private var model
 
     static var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "Dieses iPad" : "Dieses iPhone" }
-    static let server = "Server"
+
+    private var source: BookMerge.Source? { model.openMerge?.merge.source }
+
+    private var introduction: String {
+        switch source {
+        case .experiment(_, let name)?:
+            "Die Hauptfassung und das Experiment „\(name)“ haben dieselbe Stelle unterschiedlich geändert. Entscheide, was bleiben soll. Alles andere fügt sich von selbst zusammen."
+        case .server?, nil:
+            "\(Self.device) und der Server haben dieselbe Stelle unterschiedlich geändert. Entscheide, was bleiben soll. Alles andere fügt sich von selbst zusammen."
+        }
+    }
+
+    private var title: String {
+        if case .experiment(_, let name)? = source { return "„\(name)“ übernehmen" }
+        return "Zusammenführen"
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    Text("\(Self.device) und der Server haben dieselbe Stelle unterschiedlich geändert. Entscheide, was bleiben soll. Alles andere fügt sich von selbst zusammen.")
+                    Text(introduction)
                         .foregroundStyle(.secondary)
                     if let open = model.openMerge {
                         ForEach(open.merge.questions) { question in
@@ -26,15 +59,18 @@ struct MergeView: View {
                 .frame(maxWidth: .infinity)
             }
             .disabled(model.busy)
-            .navigationTitle("Zusammenführen")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Später") { model.postponeMerge() }.disabled(model.busy)
+                    // Nothing is changed yet either way; a sync asks again, an adoption is started again.
+                    Button(source.map { if case .server = $0 { "Später" } else { "Abbrechen" } } ?? "Später") { model.postponeMerge() }
+                        .disabled(model.busy)
                 }
             }
             .safeAreaInset(edge: .bottom) { bottomBar }
         }
+        .environment(\.mergeSides, MergeSides.of(source))
     }
 
     private var bottomBar: some View {
@@ -60,7 +96,8 @@ struct MergeView: View {
 /// One file: its title and everything in it to decide.
 private struct QuestionView: View {
     @Environment(AppModel.self) private var model
-    let question: ServerMerge.Question
+    @Environment(\.mergeSides) private var sides
+    let question: BookMerge.Question
     let decisions: MergeDecisions
 
     private var conflict: MergeConflict { question.conflict }
@@ -91,12 +128,12 @@ private struct QuestionView: View {
                     }
                 }
             case .deletedInMain:
-                deleted(by: MergeView.device, editedBy: MergeView.server)
+                deleted(by: sides.here, editedBy: sides.there)
             case .deletedInExperiment:
-                deleted(by: MergeView.server, editedBy: MergeView.device)
+                deleted(by: sides.there, editedBy: sides.here)
             case .whole:
                 Text("Beide Seiten haben „\(conflict.path)“ geändert, und das lässt sich nicht absatzweise zusammenführen.")
-                wholeChoices([(MergeView.device, .main), (MergeView.server, .experiment)])
+                wholeChoices([(sides.here, .main), (sides.there, .experiment)])
             }
         }
     }
@@ -166,6 +203,7 @@ private struct ContextText: View {
 /// A passage in both versions, with what differs marked.
 private struct PassageChoice: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.mergeSides) private var sides
     let here: String
     let there: String
     let choice: MergeDecisions.Choice?
@@ -178,8 +216,8 @@ private struct PassageChoice: View {
         let layout = sizeClass == .compact ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
         VStack(alignment: .leading, spacing: 12) {
             layout {
-                side(MergeView.device, marks?.here ?? AttributedString(here), chosen: choice == .main || choice == .both) { choose(.main) }
-                side(MergeView.server, marks?.there ?? AttributedString(there), chosen: choice == .experiment || choice == .both) { choose(.experiment) }
+                side(sides.here, marks?.here ?? AttributedString(here), chosen: choice == .main || choice == .both) { choose(.main) }
+                side(sides.there, marks?.there ?? AttributedString(there), chosen: choice == .experiment || choice == .both) { choose(.experiment) }
             }
             if case .custom(let text)? = choice {
                 VStack(alignment: .leading, spacing: 8) {
@@ -212,8 +250,8 @@ private struct PassageChoice: View {
     /// The version it doesn't begin with, to look at meanwhile.
     private var other: (label: String, text: String)? {
         switch choice {
-        case .experiment?: (MergeView.device, here.trimmingCharacters(in: .newlines))
-        case .main?, nil: (MergeView.server, there.trimmingCharacters(in: .newlines))
+        case .experiment?: (sides.here, here.trimmingCharacters(in: .newlines))
+        case .main?, nil: (sides.there, there.trimmingCharacters(in: .newlines))
         case .both?, .custom?: nil
         }
     }

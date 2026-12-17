@@ -52,6 +52,8 @@ final class ExperimentTests: TempDirTestCase {
         XCTAssertEqual(branch, "experiments/Maras-Sicht")
         let current = await book.currentBranch()
         XCTAssertEqual(current, branch)
+        let started = await book.experiments()
+        XCTAssertEqual(started.first?.isAdopted, false, "only just started, nothing adopted")
         try await book.saveVersion()
 
         try await book.switchTo("main")

@@ -2,15 +2,24 @@ import Clibgit2
 import Foundation
 import ZadurKit
 
-/// This device's version of a book and the server's, being brought together by the Mac's rules
-/// (ZadurCore's Merging.swift; how the Mac goes about it is in Adoption.swift): the structure is
-/// merged as a structure, a scene's front matter and prose each on their own. What's left is for
-/// the writer to decide (`conflicts`).
+/// Two versions of a book being brought together by the Mac's rules (ZadurKit's Merging.swift;
+/// how the Mac goes about it is in Adoption.swift): this device's main version and the server's,
+/// or the main version and an experiment being adopted. The structure is merged as a structure,
+/// a scene's front matter and prose each on their own. What's left is for the writer to decide
+/// (`conflicts`).
 ///
 /// All of it happens in memory. The book's files change only in `finish`, so to cancel a merge is
 /// to forget it, and it may wait for decisions as long as it likes: should iOS end the app
-/// meanwhile, the next sync starts it again.
-final class ServerMerge {
+/// meanwhile, the next sync (or adoption) starts it again.
+final class BookMerge {
+    /// What comes into the main version.
+    enum Source: Equatable {
+        /// The server's main version, as versions name it (`origin/main`).
+        case server(upstream: String)
+        /// An experiment, with the writer's name for it.
+        case experiment(branch: String, name: String)
+    }
+
     /// A conflict as the writer sees it.
     struct Question: Identifiable {
         let conflict: MergeConflict
@@ -25,7 +34,7 @@ final class ServerMerge {
     var conflicts: [MergeConflict] { questions.map(\.conflict) }
 
     let ours: git_oid, theirs: git_oid
-    private let upstream: String
+    let source: Source
     private let repository: GitRepository
     private let files: MergedFiles
     /// Both sides of every conflict.
@@ -34,12 +43,11 @@ final class ServerMerge {
     /// The merged structure, before any decision.
     private let structure: Data
 
-    /// `upstream` is the server's branch as versions name it (`origin/main`).
-    init(_ repository: GitRepository, ours: git_oid, theirs: git_oid, upstream: String) throws {
+    init(_ repository: GitRepository, ours: git_oid, theirs: git_oid, source: Source) throws {
         self.repository = repository
         self.ours = ours
         self.theirs = theirs
-        self.upstream = upstream
+        self.source = source
         let files = try repository.merge(ours, theirs)
         let conflicts = try files.conflicts()
 
@@ -155,7 +163,10 @@ final class ServerMerge {
         let words = manifest.sceneIDs.reduce(0) { sum, id in
             sum + (files.contents(path(id)).map { TextStats.words(in: SceneFile.parse(id: id, text: String(decoding: $0, as: UTF8.self)).body) } ?? 0)
         }
-        let message = "Mit dem Server zusammengeführt\n\nCrea-Words: \(words)\nCrea-Merged-From: \(upstream) \(theirs.hex)\n"
+        let message = switch source {
+        case .server(let upstream): VersionMessage.merged(upstream: upstream, tip: theirs.hex, words: words)
+        case .experiment(let branch, let name): VersionMessage.adopted(experiment: name, branch: branch, tip: theirs.hex, words: words)
+        }
         return try repository.commitMerge(files, of: ours, and: theirs, message: message, author: author)
     }
 }
@@ -167,7 +178,7 @@ enum MergeError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noStructure: "Auf dem Server liegt kein Buch von Zadur (keine \(Manifest.fileName))."
+        case .noStructure: "Eine der beiden Fassungen ist kein Buch von Zadur (keine \(Manifest.fileName))."
         case .outdated: "Das Buch hat sich inzwischen geändert. Bitte noch einmal abgleichen."
         case .undecided: "Noch ist nicht alles entschieden."
         }
@@ -187,14 +198,14 @@ struct MergeNotes {
 
     init(book: URL) { file = book.appendingPathComponent(".git/zadur-merge.json") }
 
-    func decisions(for merge: ServerMerge) -> MergeDecisions? {
+    func decisions(for merge: BookMerge) -> MergeDecisions? {
         guard let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data),
               saved.ours == merge.ours.hex, saved.theirs == merge.theirs.hex
         else { return nil }
         return saved.decisions
     }
 
-    func save(_ decisions: MergeDecisions, for merge: ServerMerge) {
+    func save(_ decisions: MergeDecisions, for merge: BookMerge) {
         try? JSONEncoder().encode(Saved(ours: merge.ours.hex, theirs: merge.theirs.hex, decisions: decisions)).write(to: file, options: .atomic)
     }
 

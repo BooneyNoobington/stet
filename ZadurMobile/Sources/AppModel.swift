@@ -124,9 +124,10 @@ final class AppModel {
     /// A wiki entry to open once the details sheet has gone.
     @ObservationIgnored var wikiAfterDetails: String?
 
-    /// A merge with the server's version that needs the writer, and what they decided so far.
+    /// A merge that needs the writer (the server's version, or an experiment being adopted), and
+    /// what they decided so far.
     struct OpenMerge {
-        let merge: ServerMerge
+        let merge: BookMerge
         var decisions: MergeDecisions
 
         /// Places still to decide.
@@ -139,7 +140,17 @@ final class AppModel {
             }
         }
     }
-    private(set) var openMerge: OpenMerge?
+    var openMerge: OpenMerge?
+
+    // Experiments and milestones (AppModel+Versions.swift), as the Mac's toolbar menu has them.
+    var mainBranch = "main"
+    /// The open version's branch.
+    var branch = "main"
+    /// "Hauptfassung", or the open experiment's name.
+    var branchName = BookVersions.mainVersionName
+    var experiments: [Experiment] = []
+    var milestones: [Milestone] = []
+    var versionSheet: VersionSheet?
 
     private(set) var bookTitle: String?
     /// False while the open book is only on this device.
@@ -152,8 +163,8 @@ final class AppModel {
     /// The open book's writing statistics, read when they're shown.
     private(set) var stats: WritingStats?
     /// The minutes with typing since the last version (`Crea-Active-Minutes`), as on the Mac.
-    private var activeMinutes = Set<Int>()
-    private(set) var status = ""
+    var activeMinutes = Set<Int>()
+    var status = ""
     private(set) var busy = false
     /// Git may change the scenes' files (syncing, merging, loading): nothing is typed meanwhile.
     private(set) var changingFiles = false
@@ -165,8 +176,8 @@ final class AppModel {
     private(set) var revision = 0
 
     /// `status` tells of something that went wrong.
-    @ObservationIgnored private var isProblem = false
-    @ObservationIgnored private var book: MobileBook?
+    @ObservationIgnored var isProblem = false
+    @ObservationIgnored private(set) var book: MobileBook?
     /// The writing pane (the Mac's editor), made when the first scene opens.
     @ObservationIgnored private var madeEditor: WebEditor?
     /// The scene in the editor, and its text as last loaded or written to disk.
@@ -376,18 +387,18 @@ final class AppModel {
 
     // MARK: Background work
 
-    private func background<T>(_ work: @escaping () throws -> T) async throws -> T {
+    func background<T>(_ work: @escaping () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             Self.queue.async { continuation.resume(with: Result { try work() }) }
         }
     }
 
-    private func record(_ line: String) {
+    func record(_ line: String) {
         log.insert(line, at: 0)
         print("ZADUR-SPIKE \(line)")
     }
 
-    private func timed<T>(_ label: String, _ work: @escaping () throws -> T) async throws -> T {
+    func timed<T>(_ label: String, _ work: @escaping () throws -> T) async throws -> T {
         let (value, seconds) = try await background { () throws -> (T, TimeInterval) in
             let start = Date()
             let value = try work()
@@ -399,7 +410,7 @@ final class AppModel {
 
     /// `keepsText`: the scenes' files stay as they are (saving a version, sending), so the
     /// writer can go on typing.
-    private func perform(_ label: String, keepsText: Bool = false, _ action: () async throws -> Void) async {
+    func perform(_ label: String, keepsText: Bool = false, _ action: () async throws -> Void) async {
         guard !busy else { return }
         busy = true
         changingFiles = !keepsText
@@ -462,6 +473,9 @@ final class AppModel {
                 try FileManager.default.moveItem(at: temporary, to: destination)
                 return try MobileBook(url: destination)
             }
+            // The server's experiments, as the next sync would bring them in.
+            let versions = book.versions()
+            _ = try? await versions.integrateExperiments(remote: GitRepository.remoteName, current: await versions.currentBranch()) {}
             keep(login, for: address)
             refreshLocalBooks()
             serverTask = nil
@@ -579,6 +593,12 @@ final class AppModel {
         editorBody = nil
         status = ""
         openMerge = nil
+        versionSheet = nil
+        experiments = []
+        milestones = []
+        branch = "main"
+        mainBranch = "main"
+        branchName = BookVersions.mainVersionName
         book = nil
         bookTitle = nil
         hasServer = false
@@ -590,7 +610,7 @@ final class AppModel {
     }
 
     /// Reads the table of contents (every scene's title and words, as the sidebar shows them).
-    private func show(_ book: MobileBook) async throws {
+    func show(_ book: MobileBook) async throws {
         let (rows, total, versions) = try await timed("Inhaltsverzeichnis (\(book.manifest.sceneIDs.count) Szenen)") {
             try Self.tableOfContents(book)
         }
@@ -608,6 +628,7 @@ final class AppModel {
         self.versions = versions
         revision += 1
         if let id = selectedSceneID, !book.manifest.sceneIDs.contains(id) { selectedSceneID = nil }
+        await refreshVersions()
         record("\(book.title): \(total) Wörter, \(rows.count) Kapitel")
     }
 
@@ -1347,7 +1368,7 @@ final class AppModel {
             let credentials = credentials(for: address, login: login), author = author, minutes = activeMinutes.count
             let result: MobileBook.SyncResult
             do {
-                result = try await background { try book.sync(author: author, activeMinutes: minutes, credentials: credentials) }
+                result = try await book.sync(author: author, activeMinutes: minutes, credentials: credentials)
             } catch let error as LoginError {
                 askForLogin(at: address, error.problem, given: login)
                 throw error
@@ -1363,6 +1384,16 @@ final class AppModel {
             case .undecided(let merge):
                 openMerge = OpenMerge(merge: merge, decisions: MergeNotes(book: book.url).decisions(for: merge) ?? MergeDecisions())
                 status = ""
+            case .mainWaits:
+                status = "Die Hauptfassung hat hier und auf dem Server Neues. In der Hauptfassung bringt „Abgleichen“ beides zusammen."
+            }
+            let came = result.experiments.updated.count
+            if came > 0, openMerge == nil {
+                status += came == 1 ? " 1 Experiment vom Server." : " \(came) Experimente vom Server."
+            }
+            if let warning = result.experiments.warnings.first {
+                status = warning
+                isProblem = true
             }
             try await show(book)
         }
@@ -1395,14 +1426,20 @@ final class AppModel {
         MergeNotes(book: book.url).save(openMerge.decisions, for: openMerge.merge)
     }
 
-    /// Not now: the book is as it was, and the next "Abgleichen" asks again.
+    /// Not now: the book is as it was, and the next "Abgleichen" (or adopting) asks again.
     func postponeMerge() {
+        guard let source = openMerge?.merge.source else { return }
         openMerge = nil
-        isProblem = true
-        status = "Noch nicht zusammengeführt. „Abgleichen“ macht weiter."
+        switch source {
+        case .server:
+            isProblem = true
+            status = "Noch nicht zusammengeführt. „Abgleichen“ macht weiter."
+        case .experiment(_, let name):
+            status = "„\(name)“ ist nicht übernommen. Die Hauptfassung ist, wie sie war."
+        }
     }
 
-    /// Makes the decided merge a version and sends it.
+    /// Makes the decided merge a version; the server's is sent back right away.
     func finishMerge() async {
         guard let book, let open = openMerge, open.openCount == 0 else { return }
         await perform("Zusammenführen") {
@@ -1415,8 +1452,12 @@ final class AppModel {
             }
             openMerge = nil
             try await show(book)
+            guard case .server = open.merge.source else {
+                if case .experiment(_, let name) = open.merge.source { status = "Experiment „\(name)“ übernommen." }
+                return
+            }
             do {
-                _ = try await timed("Senden") { try book.push(credentials: credentials) }
+                _ = try await book.push(credentials: credentials)
             } catch {
                 throw NotSent(reason: error)
             }
@@ -1491,7 +1532,7 @@ final class AppModel {
                 case "pull":
                     let opened = try book.orThrow()
                     let context = RemoteContext(credentials: credentials)
-                    try await measure("fetch") { try opened.repository.fetch(context: context) }
+                    _ = try await measure("fetch") { try opened.repository.fetch(context: context) }
                     let integration = try await measure("integrate") {
                         try opened.integrate()
                     }
@@ -1501,7 +1542,7 @@ final class AppModel {
                     results["firstSceneEnding"] = String((try opened.readScene(id)).body.suffix(160))
                 case "sync":
                     let opened = try book.orThrow()
-                    let result = try await background { try opened.sync(credentials: credentials) }
+                    let result = try await opened.sync(credentials: credentials)
                     for (label, seconds) in result.timings { timings["sync." + label] = seconds }
                     results["integration"] = "\(result.integration)"
                     results["pushed"] = result.pushed

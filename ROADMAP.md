@@ -7,7 +7,7 @@ As of 2026-12-17.
 ## Where things stand
 
 - **Mac:** Zadur 1.1.0 is released. Versions and snapshots, experiments and milestones, comments and feedback, the wiki and scene facts, export, backups, server sync, signing and timestamps, statistics and the timeline are built. *Sichern unter* came after 1.1.0, and so did the start screen's shelf of covers, shared with Zadur mobile, and a book's licence, copyright statement and book pages (dedication, motto, foreword, afterword, acknowledgements; Crea §3.3–3.4).
-- **Mobile:** works, but isn't released. It runs in the simulator, on one real iPhone and, through TestFlight, on an iPad. A book starts on the device or comes from a git server over HTTPS with a name and token (SSH was dropped on 2026-12-17, so that the app's only encryption is Apple's; a book that came over SSH asks for its HTTPS address). You write in the Mac's editor, at the text size iOS is set to, larger or smaller if you like. The library shows the books as covers on a shelf, with a drawn title page where a book has no cover. Versions, snapshots and a scene's history, scenes and chapters with their details (status, summary, facts), the wiki, comments and the spelling check all work. It's prepared for TestFlight. Syncing merges by the Mac's rules and asks where both sides changed the same passage. The Crea format, the merge rules, the wiki and the comments are the Mac's own code.
+- **Mobile:** works, but isn't released. It runs in the simulator, on one real iPhone and, through TestFlight, on an iPad. A book starts on the device or comes from a git server over HTTPS with a name and token (SSH was dropped on 2026-12-17, so that the app's only encryption is Apple's; a book that came over SSH asks for its HTTPS address). You write in the Mac's editor, at the text size iOS is set to, larger or smaller if you like. The library shows the books as covers on a shelf, with a drawn title page where a book has no cover. Versions, snapshots and a scene's history, experiments and milestones, statistics and the timeline, scenes and chapters with their details (status, summary, facts), the wiki, comments and the spelling check all work. It's prepared for TestFlight. Syncing merges by the Mac's rules and asks where both sides changed the same passage. The Crea format, the merge rules, the wiki and the comments are the Mac's own code.
 
 ## Now
 
@@ -28,12 +28,11 @@ As of 2026-12-17.
 ## Next
 
 **Mobile**
-- **Experiments and milestones** on the device. Branching is what sets Zadur apart, and the merge rules are already shared.
 - **The book's own details** (title, authors, which fields scenes have), plus a wiki entry's facts on a tapped name (the Mac's card opens only for a trackpad or mouse) and `[[links]]` between entries.
 - **Syncing by itself**, when a book opens or closes, and finishing a sync when the app is left.
 
 **Both**
-- **Split ZadurCore**, continued: the portable part is ZadurKit since 2026-12-17, and both apps use it, with one version message and, behind the `GitEngine` interface (the git program on the Mac, libgit2 on the device), one way of keeping snapshots and listing a scene's history, and the same statistics and timeline (the views too). Next on it: experiments and milestones (DESIGN.md §16).
+- **Split ZadurCore**, continued: the portable part is ZadurKit since 2026-12-17, and both apps use it, with one version message and, behind the `GitEngine` interface (the git program on the Mac, libgit2 on the device), one way of keeping snapshots and listing a scene's history, the same statistics and timeline (the views too), and the same experiments and milestones. Next on it: signing and timestamps (DESIGN.md §16).
 - **An English user interface.**
 
 **Mac**

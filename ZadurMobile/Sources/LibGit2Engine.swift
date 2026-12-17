@@ -78,6 +78,59 @@ final class LibGit2Engine: GitEngine {
         try await onQueue { try $0.setReference(name, to: Self.id(commit)) }
     }
 
+    // MARK: Branches and tags
+
+    func currentBranch() async -> String? {
+        (try? await onQueue { $0.currentBranch }) ?? nil
+    }
+
+    func aheadBehind(_ revision: String, _ other: String) async -> (ahead: Int, behind: Int)? {
+        (try? await onQueue { repository in
+            guard let one = repository.find("\(revision)^{commit}"), let two = repository.find("\(other)^{commit}") else { return nil }
+            return repository.aheadBehind(one, two)
+        }) ?? nil
+    }
+
+    func mergeBase(_ revision: String, _ other: String) async -> String? {
+        (try? await onQueue { repository in
+            guard let one = repository.find("\(revision)^{commit}"), let two = repository.find("\(other)^{commit}") else { return nil }
+            return repository.mergeBase(one, two)?.hex
+        }) ?? nil
+    }
+
+    func branchDescription(_ branch: String) async -> String? {
+        (try? await onQueue { $0.branchDescription(branch) }) ?? nil
+    }
+
+    func setBranchDescription(_ branch: String, to text: String) async throws {
+        try await onQueue { try $0.setBranchDescription(branch, to: text) }
+    }
+
+    func createBranch(_ name: String, at revision: String) async throws {
+        try await onQueue { try $0.createBranch(name, at: revision) }
+    }
+
+    func renameBranch(_ name: String, to newName: String) async throws {
+        try await onQueue { try $0.renameBranch(name, to: newName) }
+    }
+
+    func switchBranch(to branch: String) async throws {
+        try await onQueue { try $0.switchBranch(to: branch) }
+    }
+
+    func fastForward(to commit: String) async throws {
+        try await onQueue { try $0.moveForward(to: Self.id(commit), note: "Zadur: vom Server übernommen") }
+    }
+
+    func tags(under prefix: String) async -> [GitTag] {
+        (try? await onQueue { $0.tags(under: prefix) }) ?? []
+    }
+
+    func createTag(_ name: String, at revision: String, message: String, fallbackName: String) async throws {
+        let author = author ?? .fallback(fallbackName)
+        try await onQueue { try $0.createTag(name, at: revision, message: message, author: author) }
+    }
+
     private static func id(_ hex: String) throws -> git_oid {
         var id = git_oid()
         try LibGit2.check(git_oid_fromstr(&id, hex), "oid")

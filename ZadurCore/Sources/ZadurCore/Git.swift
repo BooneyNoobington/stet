@@ -392,4 +392,73 @@ extension Git: GitEngine {
     public func setReference(_ name: String, to commit: String) async throws {
         try await run(["update-ref", name, commit])
     }
+
+    // MARK: Branches and tags
+
+    public func aheadBehind(_ revision: String, _ other: String) async -> (ahead: Int, behind: Int)? {
+        guard let output = try? await run(["rev-list", "--left-right", "--count", "\(revision)...\(other)"], allowedStatus: [0, 128]),
+              output.status == 0
+        else { return nil }
+        let counts = output.string.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
+        return counts.count == 2 ? (counts[0], counts[1]) : nil
+    }
+
+    public func mergeBase(_ revision: String, _ other: String) async -> String? {
+        guard let output = try? await run(["merge-base", revision, other], allowedStatus: [0, 1, 128]), output.status == 0 else { return nil }
+        let hash = output.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        return hash.isEmpty ? nil : hash
+    }
+
+    public func branchDescription(_ branch: String) async -> String? {
+        guard let output = try? await run(["config", "--get", "branch.\(branch).description"], allowedStatus: [0, 1]), output.status == 0 else { return nil }
+        let text = output.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    public func setBranchDescription(_ branch: String, to text: String) async throws {
+        try await run(["config", "branch.\(branch).description", text])
+    }
+
+    public func createBranch(_ name: String, at revision: String) async throws {
+        try await run(["branch", "--quiet", name, revision])
+    }
+
+    public func renameBranch(_ name: String, to newName: String) async throws {
+        try await run(["branch", "--move", name, newName])
+    }
+
+    public func switchBranch(to branch: String) async throws {
+        try await run(["switch", "--quiet", branch])
+    }
+
+    public func fastForward(to commit: String) async throws {
+        try await run(["merge", "--ff-only", "--quiet", commit])
+    }
+
+    /// Subject and body as git reads them, without a signature.
+    public func tags(under prefix: String) async -> [GitTag] {
+        guard let output = try? await run([
+            "for-each-ref", "--sort=-creatordate",
+            "--format=%(refname)%1f%(*objectname)%1f%(objectname)%1f%(creatordate:iso-strict)%1f%(contents:subject)%1f%(contents:body)%1e",
+            "refs/tags/" + prefix,
+        ]) else { return [] }
+        let formatter = ISO8601DateFormatter()
+        return output.string.split(separator: "\u{1e}").compactMap { record in
+            let fields = record.trimmingCharacters(in: .newlines).split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count >= 6, fields[0].hasPrefix("refs/tags/" + prefix) else { return nil }
+            let body = fields[5].trimmingCharacters(in: .whitespacesAndNewlines)
+            return GitTag(
+                name: String(fields[0].dropFirst("refs/tags/".count)),
+                commit: fields[1].isEmpty ? fields[2] : fields[1],
+                date: formatter.date(from: fields[3]) ?? .distantPast,
+                message: body.isEmpty ? fields[4] : fields[4] + "\n\n" + body
+            )
+        }
+    }
+
+    /// Signed if the writer signs their versions (`identityArguments`).
+    public func createTag(_ name: String, at revision: String, message: String, fallbackName: String) async throws {
+        let identity = await identityArguments(fallbackName: fallbackName)
+        try await run(identity + ["tag", "--annotate", "--file=-", name, revision], input: Data(message.utf8))
+    }
 }

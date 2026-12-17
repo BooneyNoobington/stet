@@ -22,9 +22,11 @@
 
 **Update (2026-12-17, later):** statistics and the timeline, the Mac's own views: words per day and week, the series, the book's growth, chapters, a daily and a book goal; the story's time scene by scene, flashbacks marked, a tap opens the scene. See [Statistics and the timeline](#statistics-and-the-timeline).
 
+**Update (2026-12-17, evening):** experiments and milestones, as the Mac has them: start, switch, shelve and bring back an experiment, adopt all of it (deciding where both changed the same passage) or only some scenes, set milestones, and sync both with the server. See [Experiments and milestones](#experiments-and-milestones).
+
 **Update (2026-12-17):** HTTPS only, no SSH. libgit2 is built without libssh2 and Mbed TLS, so the app's only encryption is Apple's. An App Store release then needs no export documents, in France too (see [testflight.md](testflight.md#encryption)). A book that came over SSH asks for its HTTPS address at the next *Abgleichen*; touching and holding *Abgleichen* changes a book's server address at any time. The device's SSH key is removed from its keychain. See [Name and token (HTTPS)](#name-and-token-https).
 
-This is a spike, not a product: no experiments, feedback inbox or signing yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
+This is a spike, not a product: no feedback inbox or signing yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
 
 ## Run it
 
@@ -142,6 +144,18 @@ Both open from the menu under the book's title in the contents (*Statistik*, *Ze
 - **Goals:** the daily goal is this device's, the book's goal travels with the book (`goal` in the manifest).
 - Tried in the simulator on the example book: both sheets, both orders of the timeline, opening a scene from it; typing a word showed in *Heute* (words and one minute). The Mac's self-test draws both views in its own windows with a test book (`SelfTest+Stats.swift`).
 
+## Experiments and milestones
+
+The Mac's version menu is in the menu under the book's title: the versions of the book (*Hauptfassung* and the experiments, the open one checked), then *Neues Experiment …*, adopting, shelving and *Meilenstein setzen …*. While an experiment is open, its name with a flask stands under the contents and opens the same menu.
+
+- **The same rules:** what an experiment is (a branch `experiments/<name>`, its name in the branch description), shelving (`shelved/`), what it changed, which scenes to copy, milestones and how experiments sync are ZadurKit's (`BookVersions`, `Experiments.swift`), the same code as on the Mac. The `GitEngine` grew what that needs: the current branch, ahead and behind, the merge base, branch descriptions, creating, renaming and switching branches, a fast-forward, and tags.
+- **Starting:** a name, and if something isn't saved yet, whether it goes into the experiment or is first saved as a version of the open one. Choosing another version saves the open one first.
+- **Adopting:** *„…“ übernehmen …* lists what the experiment changed since it started, scene by scene with the words gained or lost (for the open experiment after saving what's new in it, on the Mac too). *Alles übernehmen* opens the main version and merges in memory as a sync does (`BookMerge`, formerly `ServerMerge`). Where both changed the same passage, the same screen asks, with *Hauptfassung* and *Experiment* as the sides and *Abbrechen*. The version says `Experiment „…“ übernommen` with `Crea-Adopted-From`, as on the Mac. *Nur ausgewählte Szenen* copies those scenes into the main version as one version; a new scene goes where the experiment has it.
+- **Adopted:** an experiment counts as adopted once the main version has all of it and has gone on. A fresh one, with nothing of its own yet, no longer does (the Mac called it adopted until 2026-12-17).
+- **Milestones:** a name and a note; what's new is saved first, then the version gets an annotated tag `milestone/<name>`, unsigned on the device. The Verlauf shows them with a flag, an export's mark plainer.
+- **Sync:** the server's experiments come in as on the Mac (forward where they can, a warning where both sides went on, shelved where another device shelved them), and this device's experiments, shelvings, snapshots and new milestones go out; tags the server doesn't have yet are sent one by one. Fetching no longer prunes tags, so a milestone that isn't on the server yet stays. While an experiment is open, a main version that both sides went on with waits: in the main version, *Abgleichen* brings both together.
+- Tried in the simulator on the example book: starting with unsaved changes, writing in the experiment, adopting one scene, a milestone and its flag in the Verlauf, adopting the rest with a passage decided for the experiment (a version with two parents and the trailers), shelving and bringing back. Sync over HTTP wasn't tried, because the test server couldn't listen in my sandbox; `ExperimentTests` checks sync with two copies of a book and a server folder.
+
 ## Wiki and notes
 
 The book's wiki (DESIGN.md §10: `wiki/<slug>.md`, front matter and text) is on the device, read and written with the Mac's own code: `WikiModel.swift` (entries, kinds, facts, the name matcher, and the new `WikiFolder` that lists, writes, creates and deletes entries and finds where a name occurs) is compiled into the app unchanged. The Mac's `Book` now hands these to `WikiFolder` too; the ZIP import and export stay Mac-only in `Wiki.swift`. Notes are entries of the kind *Notiz*, as on the Mac.
@@ -220,9 +234,10 @@ Two things about iOS met on the way:
 |---|---|
 | `scripts/build-libgit2-ios.sh` | libgit2 1.9.7 with SecureTransport for HTTPS and without SSH, as static libraries for iOS devices (arm64) and the simulator (arm64, x86_64). It makes `ZadurMobile/Vendor/libgit2.xcframework` with a module map (`import Clibgit2`). The XCFramework isn't checked in |
 | `ZadurMobile/Sources/LibGit2.swift` | A thin Swift layer: clone, status, `add --all` + commit, fetch, fast-forward, merge in memory, push, log. Name and password or token come from the keychain |
-| `ZadurMobile/Sources/MobileBook.swift` | The Mac's `Book` on libgit2: reading and writing scenes, changing the structure, and `saveVersion` with the same subject and trailers (ZadurKit's `VersionMessage`), snapshots and a scene's history (ZadurKit's `BookVersions`), plus a reduced sync (save → fetch → fast-forward or merge → push) |
+| `ZadurMobile/Sources/MobileBook.swift` | The Mac's `Book` on libgit2: reading and writing scenes, changing the structure, and `saveVersion` with the same subject and trailers (ZadurKit's `VersionMessage`), snapshots and a scene's history (ZadurKit's `BookVersions`), plus a reduced sync (save → fetch → fast-forward or merge → experiments → push) |
 | `ZadurMobile/Sources/LibGit2Engine.swift` | ZadurKit's `GitEngine` on libgit2, for `BookVersions`; every call on the app's one git queue |
-| `ZadurMobile/Sources/ServerMerge.swift`, `MergeView.swift` | Merging with the server's version, and the screen that asks the writer |
+| `ZadurMobile/Sources/BookMerge.swift`, `MergeView.swift` | Merging with the server's version or with an experiment being adopted, and the screen that asks the writer |
+| `ZadurMobile/Sources/AppModel+Versions.swift`, `ExperimentViews.swift` | Experiments and milestones: the version menu, starting an experiment, adopting, a milestone |
 | `ZadurMobile/Sources/WebEditor.swift` | The Mac's editor (`editor/`) in a web view: loading and reading a scene's text, settings, the format bar |
 | `ZadurMobile/Sources/HistoryViews.swift` | The Verlauf: a scene's versions and snapshots, comparing, bringing one back |
 | `ZadurMobile/Sources/StatsSheets.swift` | The statistics and the timeline as sheets, around the views shared with the Mac (`Zadur/Sources/WritingStatsView.swift`, `StoryTimelineView.swift`) |
@@ -327,7 +342,7 @@ The other 26 compile, but many need `Git` at runtime: `Book`, `Sync`, `Adoption`
 - **ZadurKit** (since 2026-12-17): the portable files are a library of their own in the ZadurCore package (`ZadurCore/Sources/ZadurKit`), built for macOS and iOS. ZadurCore re-exports it, so the Mac app's `import ZadurCore` is unchanged; the app links it (`import ZadurKit`) instead of compiling files by path. In it: `ZadurKit.swift` (`ZadurID`, `TextStats`, `Slug`, `Snapshots`), `Manifest.swift`, `SceneFile.swift`, `Merging.swift`, `WordDiff.swift`, `WikiModel.swift` (split from `Wiki.swift`; it also has the rules for scene, chapter and part facts), `CriticMarkup.swift` (split from `Notes.swift`), `SpellingRules.swift` (from the Mac's `Spelling.swift`), `CoverFile.swift` (from `Cover.swift`), `Rights.swift`, `Typography.swift` (its export part, `Typography.apply`, stayed in `Export.swift`) and `TextSearch.swift`, with Yams. What only ZadurCore needs of them is `package`, what the app needs is `public`.
 - **Ported to libgit2:** `Git` (the subset that's needed) → `GitRepository`; `Book.saveVersion` → `MobileBook.saveVersion`; a reduced `Sync`.
 
-The git engine is behind a small interface since 2026-12-17 (`GitEngine`, DESIGN.md §16): snapshots and a scene's history are ZadurKit's `BookVersions` in both apps; statistics from commit trailers and experiments follow. The Mac would keep the git program, iOS would use libgit2, or one day both use libgit2. The Mac's merge rules already are such a part (`Merging.swift`).
+The git engine is behind a small interface since 2026-12-17 (`GitEngine`, DESIGN.md §16): snapshots and a scene's history, statistics from commit trailers, and experiments and milestones are ZadurKit's `BookVersions` in both apps; signing follows. The Mac would keep the git program, iOS would use libgit2, or one day both use libgit2. The Mac's merge rules already are such a part (`Merging.swift`).
 
 ## Open questions
 

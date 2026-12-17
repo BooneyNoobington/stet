@@ -64,8 +64,11 @@ final class MergeTests: XCTestCase {
         return MergeCase.Conflict(path: conflict.path, kind: kind, passages: passages)
     }
 
-    private func undecided(_ book: MobileBook) throws -> ServerMerge? {
-        if case .undecided(let merge) = try book.sync(author: author, credentials: GitCredentials()).integration { merge } else { nil }
+    /// What a sync does with the main version (save, fetch, bring in), without sending.
+    private func undecided(_ book: MobileBook) throws -> BookMerge? {
+        _ = try book.saveVersion(author: author)
+        try book.repository.fetch(context: RemoteContext(credentials: GitCredentials()))
+        if case .undecided(let merge) = try book.integrate(author: author) { return merge } else { return nil }
     }
 
     func testComesOutAsOnTheMac() throws {
@@ -154,7 +157,7 @@ final class MergeTests: XCTestCase {
     }
 
     /// The whole way: save, fetch, decide, merge, send.
-    func testMergedVersionIsSent() throws {
+    func testMergedVersionIsSent() async throws {
         let all = try cases()  // skips without them
         let (place, expected) = try XCTUnwrap(all.first { !$0.1.conflicts.isEmpty })
         let book = try book(place)
@@ -167,12 +170,15 @@ final class MergeTests: XCTestCase {
         try text.replacingOccurrences(of: "/server.git", with: "/" + server.lastPathComponent).write(to: config, atomically: true, encoding: .utf8)
 
         let fresh = try MobileBook(url: book.url)
-        let merge = try XCTUnwrap(undecided(fresh))
+        let found = try await fresh.sync(author: author, credentials: GitCredentials())
+        guard case .undecided(let merge) = found.integration else { return XCTFail("\(found.integration)") }
+        XCTAssertFalse(found.pushed)
         XCTAssertNotEqual(try GitRepository.open(server).resolve("refs/heads/main")?.hex, fresh.repository.headCommit, "nothing sent before deciding")
         _ = try fresh.finish(merge, expected.decisions, author: author)
-        XCTAssertTrue(try fresh.push(credentials: GitCredentials()))
+        let sent = try await fresh.push(credentials: GitCredentials())
+        XCTAssertTrue(sent)
         XCTAssertEqual(try GitRepository.open(server).resolve("refs/heads/main")?.hex, fresh.repository.headCommit)
-        let result = try fresh.sync(author: author, credentials: GitCredentials())
+        let result = try await fresh.sync(author: author, credentials: GitCredentials())
         guard case .upToDate = result.integration else { return XCTFail("\(result.integration)") }
         XCTAssertFalse(result.pushed)
     }

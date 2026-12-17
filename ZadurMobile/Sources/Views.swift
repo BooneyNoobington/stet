@@ -488,10 +488,14 @@ struct BookView: View {
                 }
             }
             .navigationTitle(model.bookTitle ?? "")
-            // Tap the book's title: what's about the whole book.
+            // Tap the book's title: what's about the whole book, and its versions (the Mac's
+            // version menu).
             .toolbarTitleMenu {
-                Button("Statistik", systemImage: "chart.bar") { showsStats = true }
-                Button("Zeitleiste", systemImage: "calendar") { showsTimeline = true }
+                Section {
+                    Button("Statistik", systemImage: "chart.bar") { showsStats = true }
+                    Button("Zeitleiste", systemImage: "calendar") { showsTimeline = true }
+                }
+                VersionMenuItems()
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -501,14 +505,28 @@ struct BookView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 HStack {
-                    Button {
-                        showsStats = true
-                    } label: {
-                        Text((model.totalWords == 1 ? "1 Wort" : "\(model.totalWords) Wörter") + (model.hasServer ? "" : " · nur auf diesem \(AppModel.deviceName)"))
-                            .font(.footnote).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 6) {
+                        // Which version is open, while it's an experiment.
+                        if model.isOnExperiment {
+                            Menu {
+                                VersionMenuItems()
+                            } label: {
+                                Label(model.branchName, systemImage: "flask")
+                                    .font(.footnote.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            .accessibilityLabel("Experiment „\(model.branchName)“")
+                            .accessibilityHint("Fassung wechseln, Experimente, Meilensteine")
+                        }
+                        Button {
+                            showsStats = true
+                        } label: {
+                            Text((model.totalWords == 1 ? "1 Wort" : "\(model.totalWords) Wörter") + (model.hasServer ? "" : " · nur auf diesem \(AppModel.deviceName)"))
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Zeigt die Statistik")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Zeigt die Statistik")
                     .opacity(isCompact && !model.status.isEmpty ? 0 : 1)  // the message is in the same place
                     Spacer()
                     Menu {
@@ -571,6 +589,7 @@ struct BookView: View {
         .sheet(isPresented: $showsVersions) { VersionsSheet { showsVersions = false } }
         .sheet(isPresented: $showsStats) { StatsSheet { showsStats = false } }
         .sheet(isPresented: $showsTimeline) { TimelineSheet { showsTimeline = false } }
+        .sheet(item: $model.versionSheet) { VersionSheetView(sheet: $0) }
         .sheet(isPresented: $model.showsWiki) { WikiSheet() }
         .sheet(isPresented: $model.showsComments) { CommentsSheet() }
         .sheet(item: $model.details, onDismiss: { model.detailsClosed() }) { DetailsSheet(details: model.readDetails($0)) }
