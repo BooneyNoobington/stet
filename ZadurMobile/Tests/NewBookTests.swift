@@ -45,7 +45,9 @@ final class NewBookTests: XCTestCase {
         XCTAssertEqual(book.repository.currentBranch, "main")
         XCTAssertEqual(try book.repository.changedPaths(), [])
         let versions = try book.repository.log()
-        XCTAssertEqual(versions.map(\.message), ["Neues Buch „Ein Sommer am See“ angelegt\n\nCrea-Words: 0\n"])
+        XCTAssertEqual(versions.count, 1)
+        XCTAssertEqual(book.repository.message(of: "HEAD"), "Neues Buch „Ein Sommer am See“ angelegt\n\nCrea-Words: 0\n")
+        XCTAssertEqual(versions.first?.trailers["Words"], "0")
         XCTAssertEqual(versions.first?.email, "lene@example.com")
     }
 

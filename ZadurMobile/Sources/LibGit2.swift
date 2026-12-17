@@ -287,54 +287,18 @@ final class GitRepository {
         return Data(bytes: bytes, count: size)
     }
 
-    struct Commit: Identifiable {
-        let hash: String
-        let author: String
-        let email: String
-        let date: Date
-        let message: String
-        var id: String { hash }
-        var subject: String { String(message.prefix { $0 != "\n" }) }
-    }
-
-    func log(limit: Int = 20) throws -> [Commit] {
+    /// The commits from `tip` that `hiding` doesn't have, newest first: `git log hiding..tip`.
+    /// With a `path`, those in which it changed and is there (`-- path`, without following
+    /// renames). Empty if `tip` names no commit (no version yet).
+    func log(from tip: String = "HEAD", hiding: String? = nil, path: String? = nil, limit: Int = 20) throws -> [GitCommit] {
+        guard var start = find(tip) else { return [] }
         var walk: OpaquePointer?
         try LibGit2.check(git_revwalk_new(&walk, pointer), "log")
         defer { git_revwalk_free(walk) }
         git_revwalk_sorting(walk, GIT_SORT_TOPOLOGICAL.rawValue | GIT_SORT_TIME.rawValue)
-        try LibGit2.check(git_revwalk_push_head(walk), "log")
-        var commits: [Commit] = []
-        var oid = git_oid()
-        while commits.count < limit, git_revwalk_next(&oid, walk) == 0 {
-            var commit: OpaquePointer?
-            guard git_commit_lookup(&commit, pointer, &oid) == 0 else { continue }
-            defer { git_commit_free(commit) }
-            commits.append(Self.read(commit, oid))
-        }
-        return commits
-    }
-
-    private static func read(_ commit: OpaquePointer?, _ oid: git_oid) -> Commit {
-        let author = git_commit_author(commit)?.pointee
-        return Commit(
-            hash: oid.hex,
-            author: author.flatMap { $0.name.map { String(cString: $0) } } ?? "",
-            email: author.flatMap { $0.email.map { String(cString: $0) } } ?? "",
-            date: Date(timeIntervalSince1970: TimeInterval(git_commit_time(commit))),
-            message: git_commit_message(commit).map { String(cString: $0) } ?? ""
-        )
-    }
-
-    /// The versions from `tip` (not those `hiding` has too) in which `path` changed and is there,
-    /// newest first: `git log <hiding>..<tip> -- <path>`, without following renames.
-    func log(of path: String, from tip: String, hiding: String? = nil, limit: Int = 60) throws -> [Commit] {
-        var walk: OpaquePointer?
-        try LibGit2.check(git_revwalk_new(&walk, pointer), "log")
-        defer { git_revwalk_free(walk) }
-        git_revwalk_sorting(walk, GIT_SORT_TOPOLOGICAL.rawValue | GIT_SORT_TIME.rawValue)
-        try LibGit2.check(git_revwalk_push_ref(walk, tip), "log")
-        if let hiding, resolve(hiding) != nil { try LibGit2.check(git_revwalk_hide_ref(walk, hiding), "log") }
-        var commits: [Commit] = []
+        try LibGit2.check(git_revwalk_push(walk, &start), "log")
+        if let hiding, var hidden = find(hiding) { try LibGit2.check(git_revwalk_hide(walk, &hidden), "log") }
+        var commits: [GitCommit] = []
         var oid = git_oid()
         var looked = 0
         while commits.count < limit, looked < 20_000, git_revwalk_next(&oid, walk) == 0 {
@@ -342,19 +306,61 @@ final class GitRepository {
             var commit: OpaquePointer?
             guard git_commit_lookup(&commit, pointer, &oid) == 0 else { continue }
             defer { git_commit_free(commit) }
-            guard let file = Self.entry(path, in: commit) else { continue }
-            // Shown where the file differs from every parent (a merge that took one side's isn't).
-            var parents: [git_oid?] = []
-            for index in 0..<git_commit_parentcount(commit) {
-                var parent: OpaquePointer?
-                guard git_commit_parent(&parent, commit, index) == 0 else { continue }
-                parents.append(Self.entry(path, in: parent))
-                git_commit_free(parent)
+            if let path {
+                guard let file = Self.entry(path, in: commit) else { continue }
+                // Shown where the file differs from every parent (a merge that took one side's isn't).
+                var parents: [git_oid?] = []
+                for index in 0..<git_commit_parentcount(commit) {
+                    var parent: OpaquePointer?
+                    guard git_commit_parent(&parent, commit, index) == 0 else { continue }
+                    parents.append(Self.entry(path, in: parent))
+                    git_commit_free(parent)
+                }
+                if parents.contains(where: { $0?.hex == file.hex }) { continue }
             }
-            if parents.contains(where: { $0?.hex == file.hex }) { continue }
-            commits.append(Self.read(commit, oid))
+            commits.append(read(commit, oid, path: path))
         }
         return commits
+    }
+
+    /// A commit as both apps read it (ZadurKit's `GitCommit`, as the Mac's `git log` gives it).
+    private func read(_ commit: OpaquePointer?, _ oid: git_oid, path: String?) -> GitCommit {
+        let author = git_commit_author(commit)?.pointee
+        func text(_ pointer: UnsafePointer<CChar>?) -> String { pointer.map { String(cString: $0) } ?? "" }
+        var parents: [String] = []
+        for index in 0..<git_commit_parentcount(commit) {
+            if let id = git_commit_parent_id(commit, index) { parents.append(id.pointee.hex) }
+        }
+        return GitCommit(
+            hash: oid.hex,
+            parents: parents,
+            date: Date(timeIntervalSince1970: TimeInterval(author?.when.time ?? git_commit_time(commit))),
+            author: text(author?.name),
+            email: text(author?.email),
+            subject: text(git_commit_summary(commit)),
+            body: text(git_commit_body(commit)).trimmingCharacters(in: .whitespacesAndNewlines),
+            note: note(on: oid),
+            path: path
+        )
+    }
+
+    /// The note under `refs/notes/commits` (e.g. a timestamp), as `git log --format=%N`.
+    private func note(on commit: git_oid) -> String? {
+        var commit = commit
+        var note: OpaquePointer?
+        guard git_note_read(&note, pointer, nil, &commit) == 0 else { return nil }
+        defer { git_note_free(note) }
+        let text = git_note_message(note).map { String(cString: $0) }?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text?.isEmpty == false ? text : nil
+    }
+
+    /// A commit's whole message, as it's stored (`git log -1 --format=%B`, untrimmed).
+    func message(of revision: String) -> String? {
+        guard var id = find(revision) else { return nil }
+        var commit: OpaquePointer?
+        guard git_commit_lookup(&commit, pointer, &id) == 0 else { return nil }
+        defer { git_commit_free(commit) }
+        return git_commit_message(commit).map { String(cString: $0) }
     }
 
     /// The stored file at `path` in a version.
@@ -398,8 +404,8 @@ final class GitRepository {
     }
 
     /// A commit that no branch points to; `setReference` names it.
-    func commit(tree: git_oid, parent: git_oid, message: String, author: Author) throws -> git_oid {
-        try commit(tree: tree, parents: [parent], message: message, author: author, onto: nil)
+    func commit(tree: git_oid, parents: [git_oid], message: String, author: Author) throws -> git_oid {
+        try commit(tree: tree, parents: parents, message: message, author: author, onto: nil)
     }
 
     /// Points `name` at `commit`, wherever it pointed before (`git update-ref`).

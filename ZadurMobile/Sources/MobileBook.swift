@@ -275,55 +275,36 @@ final class MobileBook {
 // MARK: - Snapshots and a scene's history
 
 extension MobileBook {
-    /// Keeps what isn't in a version yet as a snapshot (Crea spec §9.6), as the Mac does when it
-    /// goes into the background: a commit on `refs/crea/snapshots/<device>` that no branch points
-    /// to, after the device's previous snapshot while that still builds on the last version.
-    /// Index, files and branches stay as they are. Nil if there's nothing new to keep.
-    ///
-    /// Opens the book's repository anew, so it may run while the app reads the book elsewhere.
-    @discardableResult
-    static func snapshot(of url: URL, device: String = DeviceID.current, author: Author) throws -> String? {
-        let repository = try GitRepository.open(url)
-        guard let head = repository.resolve("HEAD") else { return nil }
-        let ref = Snapshots.ref(device: device)
-        let tree = try repository.workingTree()
-        let previous = repository.resolve(ref)
-        if tree.hex == repository.find("HEAD^{tree}")?.hex || (previous != nil && tree.hex == repository.find("\(ref)^{tree}")?.hex) {
-            return nil
-        }
-        let parent = previous.flatMap { repository.isAncestor(head, of: $0) ? $0 : nil } ?? head
-        let commit = try repository.commit(tree: tree, parent: parent, message: Snapshots.message(device: device), author: author)
-        try repository.setReference(ref, to: commit)
-        return commit.hex
+    /// Keeps what's typed as a snapshot on this device's hidden ref, as the Mac does
+    /// (`BookVersions.snapshot`, Crea spec §9.6). Returns the snapshot, or nil if nothing is new.
+    static func snapshot(of url: URL, device: String = DeviceID.current, author: Author) async throws -> String? {
+        try await versions(of: url, author: author).snapshot(device: device, fallbackName: author.name)
     }
 
-    /// One state of a scene: a version, or a snapshot of this device's.
-    struct SceneVersion: Identifiable {
-        let commit: GitRepository.Commit
-        let isSnapshot: Bool
+    /// One state of a scene (ZadurKit's `SceneVersion`) with its prose, read when the Verlauf opens.
+    struct VersionText: Identifiable {
+        let version: SceneVersion
         /// The scene's prose then (without its front matter).
         let text: String
-        var id: String { commit.hash }
+        var commit: GitCommit { version.commit }
+        var isSnapshot: Bool { version.isSnapshot }
+        var id: String { version.id }
     }
 
     /// A scene's saved versions and this device's snapshots since the last version (what the
-    /// Mac's Verlauf lists), newest first.
-    static func history(ofScene id: String, in url: URL, device: String = DeviceID.current) throws -> [SceneVersion] {
-        let repository = try GitRepository.open(url)
-        let path = "\(scenesFolder)/\(id).md"
-        func states(_ commits: [GitRepository.Commit], snapshots: Bool) -> [SceneVersion] {
-            commits.compactMap { commit in
-                repository.contents(of: path, at: commit.hash).map {
-                    SceneVersion(commit: commit, isSnapshot: snapshots, text: SceneFile.parse(id: id, text: String(decoding: $0, as: UTF8.self)).body)
-                }
-            }
+    /// Mac's Verlauf lists, `BookVersions.history`), newest first.
+    static func history(ofScene id: String, in url: URL, device: String = DeviceID.current, limit: Int = 60) async throws -> [VersionText] {
+        let versions = try versions(of: url)
+        var result: [VersionText] = []
+        for version in try await versions.history(ofScene: id, device: device, limit: limit) {
+            if let text = await versions.text(of: version) { result.append(VersionText(version: version, text: text)) }
         }
-        let ref = Snapshots.ref(device: device)
-        let snapshots = repository.resolve(ref) == nil ? [] : try repository.log(of: path, from: ref, hiding: "HEAD")
-        let versions = try repository.log(of: path, from: "HEAD")
-        // Stable: at the same second, the snapshot (made after) comes first.
-        return (states(snapshots, snapshots: true) + states(versions, snapshots: false))
-            .enumerated().sorted { ($0.element.commit.date, -$0.offset) > ($1.element.commit.date, -$1.offset) }.map(\.element)
+        return result
+    }
+
+    /// What ZadurKit does with the book's versions, with libgit2.
+    static func versions(of url: URL, author: Author? = nil) throws -> BookVersions {
+        BookVersions(engine: LibGit2Engine(try GitRepository.open(url), author: author))
     }
 }
 

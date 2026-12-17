@@ -148,7 +148,7 @@ final class AppModel {
     private(set) var serverAddress: String?
     private(set) var chapters: [ChapterRow] = []
     private(set) var totalWords = 0
-    private(set) var versions: [GitRepository.Commit] = []
+    private(set) var versions: [GitCommit] = []
     private(set) var status = ""
     private(set) var busy = false
     /// Git may change the scenes' files (syncing, merging, loading): nothing is typed meanwhile.
@@ -225,7 +225,7 @@ final class AppModel {
     }
 
     @ObservationIgnored private var writing: Task<Void, Never>?
-    @ObservationIgnored private static let queue = DispatchQueue(label: "zadur.git", qos: .userInitiated)
+    @ObservationIgnored private static var queue: DispatchQueue { LibGit2Engine.queue }
 
     init() {
         address = UserDefaults.standard.string(forKey: "address") ?? ""
@@ -605,7 +605,7 @@ final class AppModel {
         record("\(book.title): \(total) Wörter, \(rows.count) Kapitel")
     }
 
-    nonisolated private static func tableOfContents(_ book: MobileBook) throws -> ([ChapterRow], Int, [GitRepository.Commit]) {
+    nonisolated private static func tableOfContents(_ book: MobileBook) throws -> ([ChapterRow], Int, [GitCommit]) {
         let (rows, total) = rows(book, known: [:])
         return (rows, total, try book.repository.log(limit: 15))
     }
@@ -938,7 +938,7 @@ final class AppModel {
         let url = book.url, author = author ?? book.fallbackAuthor
         do {
             let start = Date()
-            if let commit = try await background({ try MobileBook.snapshot(of: url, author: author) }) {
+            if let commit = try await MobileBook.snapshot(of: url, author: author) {
                 record(String(format: "Schnappschuss %@: %.3f s", String(commit.prefix(7)), Date().timeIntervalSince(start)))
             }
         } catch {
@@ -951,7 +951,7 @@ final class AppModel {
         let title: String
         /// The scene's text now, to compare with.
         let current: String
-        let versions: [MobileBook.SceneVersion]
+        let versions: [MobileBook.VersionText]
     }
 
     /// Reads the open scene's versions and snapshots for the Verlauf (the scene the contents
@@ -962,7 +962,7 @@ final class AppModel {
         let url = book.url
         do {
             let scene = try book.readScene(id)
-            let versions = try await background { try MobileBook.history(ofScene: id, in: url) }
+            let versions = try await MobileBook.history(ofScene: id, in: url)
             sceneHistory = SceneHistory(sceneID: id, title: scene.displayTitle, current: scene.body, versions: versions)
         } catch {
             sceneHistory = nil
@@ -972,7 +972,7 @@ final class AppModel {
 
     /// Puts an older text of the open scene into the editor, as one edit. What was there before
     /// is kept as a snapshot first, so it stays in the Verlauf. True if it worked.
-    func restore(_ version: MobileBook.SceneVersion) async -> Bool {
+    func restore(_ version: MobileBook.VersionText) async -> Bool {
         guard let history = sceneHistory, !busy, !changingFiles else { return false }
         if editorSceneID != history.sceneID { await openInEditor(history.sceneID) }
         guard editorSceneID == history.sceneID else { return false }

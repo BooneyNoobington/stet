@@ -33,7 +33,7 @@ As of 2026-12-17.
 - **Syncing by itself**, when a book opens or closes, and finishing a sync when the app is left.
 
 **Both**
-- **Split ZadurCore**, continued: the portable part is ZadurKit since 2026-12-17, and both apps use it. Next, the git engine behind a small interface (the git program on the Mac, libgit2 on the device), so that saving versions, a scene's history, snapshots, statistics and experiments are written once.
+- **Split ZadurCore**, continued: the portable part is ZadurKit since 2026-12-17, and both apps use it, with one version message and, behind the `GitEngine` interface (the git program on the Mac, libgit2 on the device), one way of keeping snapshots and listing a scene's history. Next on it: statistics and the timeline, then experiments and milestones (DESIGN.md §16).
 - **An English user interface.**
 
 **Mac**

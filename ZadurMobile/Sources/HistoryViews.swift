@@ -45,7 +45,7 @@ struct VersionsSheet: View {
 }
 
 private struct SceneVersionRow: View {
-    let version: MobileBook.SceneVersion
+    let version: MobileBook.VersionText
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -76,7 +76,7 @@ private func words(_ count: Int) -> String { count == 1 ? "1 Wort" : "\(count) W
 /// has gone is struck through (as on the Mac).
 struct SceneVersionView: View {
     @Environment(AppModel.self) private var model
-    let version: MobileBook.SceneVersion
+    let version: MobileBook.VersionText
     let current: String
     let close: () -> Void
     @State private var restoring = false

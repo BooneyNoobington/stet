@@ -26,8 +26,8 @@ public final class Book {
     public static let legacyFileExtension = "stet"
     public static let readableExtensions: Set<String> = [fileExtension, legacyFileExtension]
     /// Trailers of versions (Crea spec §9.3); Stet 1.0 wrote them with `Stet-`, which is still read.
-    public static let trailerPrefix = "Crea-"
-    public static let legacyTrailerPrefix = "Stet-"
+    public static let trailerPrefix = GitCommit.trailerPrefix
+    public static let legacyTrailerPrefix = GitCommit.legacyTrailerPrefix
 
     public let url: URL
     public let git: Git
@@ -254,70 +254,32 @@ extension Book {
         }
     }
 
+    /// What ZadurKit does with this book's versions, with the git program.
+    public var versions: BookVersions { BookVersions(engine: git) }
+
     /// Records the working tree on a hidden per-device ref without touching the real index,
-    /// branch or visible history. Returns the snapshot commit, or nil if nothing is new.
+    /// branch or visible history (`BookVersions.snapshot`). Returns the snapshot commit, or nil
+    /// if nothing is new.
     @discardableResult
     public func snapshot(device: String) async throws -> String? {
-        guard let head = await git.headCommit() else { return nil }
-        let ref = Self.snapshotRef(device: device)
-        let index = FileManager.default.temporaryDirectory.appendingPathComponent("zadur-index-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: index) }
-        let env = ["GIT_INDEX_FILE": index.path]
-
-        try await git.run(["read-tree", "HEAD"], environment: env)
-        try await git.run(["add", "--all"], environment: env)
-        let tree = try await git.run(["write-tree"], environment: env).string.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let headTree = await git.resolve("HEAD^{tree}")
-        let previous = await git.resolve(ref)
-        let previousTree = await git.resolve("\(ref)^{tree}")
-        if tree == headTree || tree == previousTree { return nil }
-
-        // Chain snapshots while HEAD stays the same; restart from HEAD after a new version.
-        var parent = head
-        if let previous, (try? await git.run(["merge-base", "--is-ancestor", head, previous], allowedStatus: [0, 1]))?.status == 0 {
-            parent = previous
-        }
-        let identity = await git.identityArguments(fallbackName: manifest.authors.first ?? "Zadur", sign: false)
-        let commit = try await git.run(
-            identity + ["commit-tree", tree, "-p", parent, "-F", "-"],
-            input: Data(Snapshots.message(device: device).utf8)
-        ).string.trimmingCharacters(in: .whitespacesAndNewlines)
-        try await git.run(["update-ref", ref, commit])
-        return commit
+        try await versions.snapshot(device: device, fallbackName: manifest.authors.first ?? "Zadur")
     }
 }
 
 // MARK: - Scene history
 
 extension Book {
-    public struct SceneVersion: Identifiable, Equatable {
-        public let commit: Git.Commit
-        public let path: String
-        public let isSnapshot: Bool
-        public var id: String { commit.hash + (isSnapshot ? "-s" : "") }
-    }
+    public typealias SceneVersion = ZadurKit.SceneVersion
 
     /// Saved versions of a scene, newest first, following renames (e.g. from before an import),
-    /// plus this device's snapshots that are newer than the last version.
+    /// with this device's snapshots since the last version among them (`BookVersions.history`).
     public func history(ofScene id: String, device: String? = nil) async throws -> [SceneVersion] {
-        let path = Self.scenePath(id)
-        let versions = try await git.log("HEAD", path: path).map {
-            SceneVersion(commit: $0, path: $0.path ?? path, isSnapshot: false)
-        }
-        guard let device, await git.resolve(Self.snapshotRef(device: device)) != nil else { return versions }
-        let snapshots = try await git.log("HEAD.." + Self.snapshotRef(device: device), path: path, follow: false).map {
-            SceneVersion(commit: $0, path: $0.path ?? path, isSnapshot: true)
-        }
-        return snapshots + versions
+        try await versions.history(ofScene: id, device: device)
     }
 
     /// The scene's prose as it was in `version`.
     public func text(of version: SceneVersion) async -> String? {
-        guard let data = await git.show(version.path, at: version.commit.hash) else { return nil }
-        let text = String(decoding: data, as: UTF8.self)
-        // Files from before the import have no front matter; parse handles both.
-        return SceneFile.parse(id: "", text: text).body
+        await versions.text(of: version)
     }
 }
 

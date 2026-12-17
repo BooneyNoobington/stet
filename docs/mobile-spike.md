@@ -208,7 +208,8 @@ Two things about iOS met on the way:
 |---|---|
 | `scripts/build-libgit2-ios.sh` | libgit2 1.9.7 with SecureTransport for HTTPS and without SSH, as static libraries for iOS devices (arm64) and the simulator (arm64, x86_64). It makes `ZadurMobile/Vendor/libgit2.xcframework` with a module map (`import Clibgit2`). The XCFramework isn't checked in |
 | `ZadurMobile/Sources/LibGit2.swift` | A thin Swift layer: clone, status, `add --all` + commit, fetch, fast-forward, merge in memory, push, log. Name and password or token come from the keychain |
-| `ZadurMobile/Sources/MobileBook.swift` | The Mac's `Book` on libgit2: reading and writing scenes, changing the structure, and `saveVersion` with the same subject and trailers (a port of `Book.saveVersion`), plus a reduced sync (save → fetch → fast-forward or merge → push) |
+| `ZadurMobile/Sources/MobileBook.swift` | The Mac's `Book` on libgit2: reading and writing scenes, changing the structure, and `saveVersion` with the same subject and trailers (ZadurKit's `VersionMessage`), snapshots and a scene's history (ZadurKit's `BookVersions`), plus a reduced sync (save → fetch → fast-forward or merge → push) |
+| `ZadurMobile/Sources/LibGit2Engine.swift` | ZadurKit's `GitEngine` on libgit2, for `BookVersions`; every call on the app's one git queue |
 | `ZadurMobile/Sources/ServerMerge.swift`, `MergeView.swift` | Merging with the server's version, and the screen that asks the writer |
 | `ZadurMobile/Sources/WebEditor.swift` | The Mac's editor (`editor/`) in a web view: loading and reading a scene's text, settings, the format bar |
 | `ZadurMobile/Sources/HistoryViews.swift` | The Verlauf: a scene's versions and snapshots, comparing, bringing one back |
@@ -313,7 +314,7 @@ The other 26 compile, but many need `Git` at runtime: `Book`, `Sync`, `Adoption`
 - **ZadurKit** (since 2026-12-17): the portable files are a library of their own in the ZadurCore package (`ZadurCore/Sources/ZadurKit`), built for macOS and iOS. ZadurCore re-exports it, so the Mac app's `import ZadurCore` is unchanged; the app links it (`import ZadurKit`) instead of compiling files by path. In it: `ZadurKit.swift` (`ZadurID`, `TextStats`, `Slug`, `Snapshots`), `Manifest.swift`, `SceneFile.swift`, `Merging.swift`, `WordDiff.swift`, `WikiModel.swift` (split from `Wiki.swift`; it also has the rules for scene, chapter and part facts), `CriticMarkup.swift` (split from `Notes.swift`), `SpellingRules.swift` (from the Mac's `Spelling.swift`), `CoverFile.swift` (from `Cover.swift`), `Rights.swift`, `Typography.swift` (its export part, `Typography.apply`, stayed in `Export.swift`) and `TextSearch.swift`, with Yams. What only ZadurCore needs of them is `package`, what the app needs is `public`.
 - **Ported to libgit2:** `Git` (the subset that's needed) → `GitRepository`; `Book.saveVersion` → `MobileBook.saveVersion`; a reduced `Sync`.
 
-Next: the git engine behind a small interface, so that what `Book` does with versions (saving, a scene's history, snapshots, statistics from commit trailers, experiments) can move into ZadurKit too. The Mac would keep the git program, iOS would use libgit2, or one day both use libgit2. The Mac's merge rules already are such a part (`Merging.swift`).
+The git engine is behind a small interface since 2026-12-17 (`GitEngine`, DESIGN.md §16): snapshots and a scene's history are ZadurKit's `BookVersions` in both apps; statistics from commit trailers and experiments follow. The Mac would keep the git program, iOS would use libgit2, or one day both use libgit2. The Mac's merge rules already are such a part (`Merging.swift`).
 
 ## Open questions
 

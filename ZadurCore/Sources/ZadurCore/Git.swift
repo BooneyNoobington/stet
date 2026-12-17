@@ -275,40 +275,12 @@ public final class Git {
 
     // MARK: Log
 
-    public struct Commit: Equatable, Identifiable {
-        public let hash: String
-        public let parents: [String]
-        public let date: Date
-        public let author: String
-        public let subject: String
-        public let body: String
-        public let note: String?
-        /// The file's path in this commit (for path-limited logs; follows renames).
-        public let path: String?
-
-        public var id: String { hash }
-        public var shortHash: String { String(hash.prefix(7)) }
-
-        /// The book's trailers from the message body, by name without prefix: `Crea-Words: 5`
-        /// (and Stet 1.0's `Stet-Words: 5`) → `trailers["Words"] == "5"`. Crea's win.
-        public var trailers: [String: String] {
-            var result: [String: String] = [:]
-            var fromCrea = Set<String>()
-            for line in body.split(separator: "\n") {
-                let prefix = line.hasPrefix(Book.trailerPrefix) ? Book.trailerPrefix : line.hasPrefix(Book.legacyTrailerPrefix) ? Book.legacyTrailerPrefix : nil
-                guard let prefix, let colon = line.firstIndex(of: ":") else { continue }
-                let key = String(line[line.index(line.startIndex, offsetBy: prefix.count)..<colon])
-                let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-                if prefix == Book.trailerPrefix { fromCrea.insert(key) } else if fromCrea.contains(key) { continue }
-                result[key] = value
-            }
-            return result
-        }
-    }
+    /// A version as both apps read it (ZadurKit).
+    public typealias Commit = GitCommit
 
     /// History of `revision` (optionally limited to one path, following renames).
     public func log(_ revision: String = "HEAD", path: String? = nil, follow: Bool = true, limit: Int? = nil) async throws -> [Commit] {
-        var args = ["log", "--format=%x1e%H%x1f%P%x1f%aI%x1f%an%x1f%s%x1f%b%x1f%N%x1f"]
+        var args = ["log", "--format=%x1e%H%x1f%P%x1f%aI%x1f%an%x1f%ae%x1f%s%x1f%b%x1f%N%x1f"]
         if let limit { args.append("--max-count=\(limit)") }
         if path != nil {
             args.append("--name-only")
@@ -322,16 +294,17 @@ public final class Git {
         let formatter = ISO8601DateFormatter()
         return output.string.split(separator: "\u{1e}").compactMap { record in
             let fields = record.split(separator: "\u{1f}", omittingEmptySubsequences: false)
-            guard fields.count >= 8 else { return nil }
-            let note = fields[6].trimmingCharacters(in: .whitespacesAndNewlines)
-            let pathLine = fields[7].split(separator: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            guard fields.count >= 9 else { return nil }
+            let note = fields[7].trimmingCharacters(in: .whitespacesAndNewlines)
+            let pathLine = fields[8].split(separator: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             return Commit(
                 hash: String(fields[0]),
                 parents: fields[1].split(separator: " ").map(String.init),
                 date: formatter.date(from: String(fields[2])) ?? .distantPast,
                 author: String(fields[3]),
-                subject: String(fields[4]),
-                body: fields[5].trimmingCharacters(in: .whitespacesAndNewlines),
+                email: String(fields[4]),
+                subject: String(fields[5]),
+                body: fields[6].trimmingCharacters(in: .whitespacesAndNewlines),
                 note: note.isEmpty ? nil : note,
                 path: pathLine.map(String.init)
             )
@@ -356,5 +329,38 @@ public final class Git {
         } catch {
             return error.localizedDescription
         }
+    }
+}
+
+// MARK: - ZadurKit's GitEngine
+
+/// The Mac's git for what ZadurKit does with versions (`BookVersions`): the git program.
+extension Git: GitEngine {
+    public func log(from revision: String, hiding: String?, path: String?, followRenames: Bool, limit: Int?) async throws -> [GitCommit] {
+        try await log(hiding.map { "\($0)..\(revision)" } ?? revision, path: path, follow: followRenames, limit: limit)
+    }
+
+    public func isAncestor(_ ancestor: String, of commit: String) async -> Bool {
+        (try? await run(["merge-base", "--is-ancestor", ancestor, commit], allowedStatus: [0, 1]))?.status == 0
+    }
+
+    /// With an index of its own (`GIT_INDEX_FILE`): `read-tree HEAD`, `add --all`, `write-tree`.
+    public func workingTree() async throws -> String {
+        let index = FileManager.default.temporaryDirectory.appendingPathComponent("zadur-index-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: index) }
+        let env = ["GIT_INDEX_FILE": index.path]
+        if await headCommit() != nil { try await run(["read-tree", "HEAD"], environment: env) }
+        try await run(["add", "--all"], environment: env)
+        return try await run(["write-tree"], environment: env).string.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public func commit(tree: String, parents: [String], message: String, fallbackName: String) async throws -> String {
+        let identity = await identityArguments(fallbackName: fallbackName, sign: false)
+        return try await run(identity + ["commit-tree", tree] + parents.flatMap { ["-p", $0] } + ["-F", "-"], input: Data(message.utf8))
+            .string.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public func setReference(_ name: String, to commit: String) async throws {
+        try await run(["update-ref", name, commit])
     }
 }

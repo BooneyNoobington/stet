@@ -86,7 +86,7 @@ final class MergeTests: XCTestCase {
                 let missing = book.manifest.sceneIDs.filter { !FileManager.default.fileExists(atPath: book.sceneURL($0).path) }
                 XCTAssertEqual(missing, [], "\(expected.name): scenes without a file")
                 XCTAssertEqual(book.repository.find("HEAD^{tree}")?.hex, expected.tree, "\(expected.name): other files than on the Mac")
-                XCTAssertEqual(version.message.trimmingCharacters(in: .whitespacesAndNewlines), expected.message, expected.name)
+                XCTAssertEqual(book.repository.message(of: version.hash)?.trimmingCharacters(in: .whitespacesAndNewlines), expected.message, expected.name)
             }
         }
     }
