@@ -15,8 +15,27 @@ struct LocalBook: Identifiable, Hashable {
     let url: URL
     /// False while the book is only on this device.
     let hasServer: Bool
+    /// From the manifest; the folder's name if that can't be read.
+    var title: String
+    var authors: [String] = []
+    var coverURL: URL?
+    /// The cover file's date, so the shelf notices a new cover with the same name.
+    var coverDate: Date?
     var id: URL { url }
     var name: String { url.deletingPathExtension().lastPathComponent }
+
+    /// Reads what the shelf shows from the book's manifest.
+    init(url: URL) {
+        self.url = url
+        hasServer = (try? GitRepository.open(url))?.originAddress != nil
+        let manifest = (try? Data(contentsOf: url.appendingPathComponent(Manifest.fileName)))
+            .flatMap { try? Manifest.parse(String(decoding: $0, as: UTF8.self)) }
+        let name = url.deletingPathExtension().lastPathComponent
+        title = manifest.map(\.title).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? name
+        authors = manifest?.authors.filter { !$0.isEmpty } ?? []
+        coverURL = manifest.flatMap { CoverFile.url(in: url, manifest: $0) }
+        coverDate = coverURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
+    }
 }
 
 /// What the server sheet is for.
@@ -180,6 +199,27 @@ final class AppModel {
             scheduleSpellCheck(after: .zero)
         }
     }
+    /// The writer's own factor on iOS's text size, for the book's text (`WebEditor.textScale`):
+    /// tenths from 80 % to 200 %, 1 being as iOS has it.
+    var textScale = AppModel.storedTextScale {
+        didSet {
+            UserDefaults.standard.set(textScale, forKey: "textScale")
+            madeEditor?.textScale = textScale
+        }
+    }
+    static let textScales: ClosedRange<Double> = 0.8...2.0
+    private static var storedTextScale: Double {
+        guard let stored = UserDefaults.standard.object(forKey: "textScale") as? Double else { return 1 }
+        return min(max(stored, textScales.lowerBound), textScales.upperBound)
+    }
+
+    private func textScale(movedBy steps: Int) -> Double { ((textScale * 10).rounded() + Double(steps)) / 10 }
+    func canChangeTextScale(by steps: Int) -> Bool { Self.textScales.contains(textScale(movedBy: steps)) }
+    func changeTextScale(by steps: Int) {
+        guard canChangeTextScale(by: steps) else { return }
+        textScale = textScale(movedBy: steps)
+    }
+
     @ObservationIgnored private var writing: Task<Void, Never>?
     @ObservationIgnored private static let queue = DispatchQueue(label: "zadur.git", qos: .userInitiated)
 
@@ -229,8 +269,51 @@ final class AppModel {
     func refreshLocalBooks() {
         localBooks = ((try? FileManager.default.contentsOfDirectory(at: Self.booksFolder, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "crea" }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            .map { LocalBook(url: $0, hasServer: (try? GitRepository.open($0))?.originAddress != nil) }
+            .map { LocalBook(url: $0) }
+            .sorted {
+                // By title; two books may have the same one, then by folder.
+                let order = $0.title.localizedStandardCompare($1.title)
+                return order == .orderedSame ? $0.name.localizedStandardCompare($1.name) == .orderedAscending : order == .orderedAscending
+            }
+    }
+
+    // MARK: Covers
+
+    /// Makes `image` (a file from Photos or Files) the cover of `book`, which isn't open, as the
+    /// Mac does: `assets/cover.jpg` or `.png`, other formats as JPEG. Saved with the book's next
+    /// version, like any change.
+    func setCover(of book: LocalBook, from image: URL) async {
+        await perform("Titelbild") {
+            try await background {
+                let manifest = try Self.manifest(of: book.url)
+                let path = try CoverFile.write(image, into: book.url, replacing: CoverFile.url(in: book.url, manifest: manifest))
+                try Self.updateManifest(of: book.url) { $0.cover = path }
+            }
+            refreshLocalBooks()
+        }
+    }
+
+    func removeCover(of book: LocalBook) async {
+        await perform("Titelbild") {
+            try await background {
+                if let old = CoverFile.url(in: book.url, manifest: try Self.manifest(of: book.url)) {
+                    try FileManager.default.removeItem(at: old)
+                }
+                try Self.updateManifest(of: book.url) { $0.cover = nil }
+            }
+            refreshLocalBooks()
+        }
+    }
+
+    nonisolated private static func manifest(of book: URL) throws -> Manifest {
+        try Manifest.parse(String(decoding: try Data(contentsOf: book.appendingPathComponent(Manifest.fileName)), as: UTF8.self))
+    }
+
+    /// As `MobileBook.updateManifest`, for a book that isn't open.
+    nonisolated private static func updateManifest(of book: URL, _ change: (inout Manifest) -> Void) throws {
+        var manifest = try manifest(of: book)
+        change(&manifest)
+        try Data(manifest.yaml().utf8).write(to: book.appendingPathComponent(Manifest.fileName), options: .atomic)
     }
 
     /// The folder name for a book titled `title` (no slashes, no hidden files).
@@ -331,6 +414,26 @@ final class AppModel {
             status = error.localizedDescription
             isProblem = true
             record("\(label) fehlgeschlagen: \(error.localizedDescription)")
+            if let changed = error as? HostKeyChanged { changedHostKey = changed }
+        }
+    }
+
+    // MARK: A server's key that changed
+
+    /// Asked about in a dialog (`HostKeyAlert`): take the new key, or not.
+    var changedHostKey: HostKeyChanged?
+
+    /// The writer takes the server's new key: stored for that server from now on, then the
+    /// sync runs again. In the server sheet, the writer taps its button again.
+    func acceptChangedHostKey(_ changed: HostKeyChanged) async {
+        HostKeyStore(url: Self.hostKeysURL).replace(host: changed.server, fingerprint: changed.offered)
+        record("Neuer Schlüssel für \(changed.server) angenommen: \(changed.offered) (bisher \(changed.known))")
+        changedHostKey = nil
+        isProblem = false
+        switch serverTask {
+        case .load?: status = "Neuer Schlüssel gespeichert. Tippe noch einmal auf „Laden“."
+        case .connect?: status = "Neuer Schlüssel gespeichert. Tippe noch einmal auf „Verbinden und senden“."
+        case nil: await sync()
         }
     }
 
@@ -703,6 +806,7 @@ final class AppModel {
     var editor: WebEditor {
         if let madeEditor { return madeEditor }
         let editor = WebEditor()
+        editor.textScale = textScale
         editor.onChange = { [weak self] in self?.editorChanged() }
         editor.onWords = { [weak self] in self?.editorCounted($0) }
         editor.onOpenWiki = { [weak self] in self?.openWiki($0) }

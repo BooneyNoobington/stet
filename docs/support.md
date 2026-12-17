@@ -26,6 +26,12 @@ Lege auf dem Server ein leeres Repository an, ohne README. Bei Gitea geht das ü
 - Bei einer Adresse mit `https://` meldest du dich mit deinem Benutzernamen und einem Zugangs-Token an. Das Token legst du in Gitea unter Einstellungen › Anwendungen an.
 - Bei einer SSH-Adresse kopierst du unter „SSH-Schlüssel dieses Geräts“ den Schlüssel. Hinterlege ihn in Gitea unter Einstellungen › SSH-/GPG-Schlüssel.
 
+**Der Text ist mir zu klein.**
+Zadur richtet sich nach der Textgröße deines Geräts (Einstellungen › Anzeige & Helligkeit › Textgröße). Größer oder kleiner stellst du ihn in Zadur unter „Textgröße im Buch“ ein, beim Schreiben auch über den Titel der Szene.
+
+**„Anderer Schlüssel beim Server“: was heißt das?**
+Der Server meldet sich anders als bisher. Das ist in Ordnung, wenn er neu eingerichtet wurde. Frag im Zweifel die Person, die den Server betreut, bevor du „Neuen Schlüssel annehmen“ tippst.
+
 **Ich habe auf zwei Geräten dieselbe Stelle geändert.**
 Beim „Abgleichen“ zeigt dir Zadur beide Fassungen und fragt, welche bleiben soll. Du kannst auch beide behalten oder die Stelle neu formulieren. Mit „Später“ entscheidest du es ein andermal. Bis dahin ändert sich nichts.
 

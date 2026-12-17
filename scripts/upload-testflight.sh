@@ -73,7 +73,9 @@ cat > "$OUT/ExportOptions.plist" <<PLIST
 PLIST
 
 if [ "$DESTINATION" = upload ]; then echo "▸ Signing and uploading"; else echo "▸ Signing"; fi
-xcodebuild -exportArchive -archivePath "$OUT/ZadurMobile.xcarchive" -exportPath "$OUT" \
+# Xcode packs the app with macOS's /usr/bin/rsync, which starts a second "rsync" found in PATH.
+# A Homebrew rsync there doesn't know Apple's options ("Copy failed"), so macOS's own comes first.
+PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH" xcodebuild -exportArchive -archivePath "$OUT/ZadurMobile.xcarchive" -exportPath "$OUT" \
   -exportOptionsPlist "$OUT/ExportOptions.plist" -allowProvisioningUpdates ${AUTH[@]+"${AUTH[@]}"} -quiet
 
 if [ "$DESTINATION" = upload ]; then

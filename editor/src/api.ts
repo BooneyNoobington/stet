@@ -80,6 +80,9 @@ export interface ZadurEditorAPI {
   getSettings(): EditorSettings;
   stats(): TextStats;
   focus(): void;
+  /** Zadur mobile: Return (or Shift-Return) from a hardware keyboard, which the app takes before
+   *  WebKit does. Runs the editor's own Enter binding, once. */
+  enter(shift: boolean): void;
   /** Replaces the document with the current text repeated up to `targetWords`, then measures. */
   loadStressTest(targetWords?: number): StressTestResult | null;
 }

@@ -86,8 +86,10 @@ final class WebEditor: NSObject {
         // Apple's writing tools show their results in a panel of their own, as on the Mac:
         // rewriting in place could drop text the editor hides (markup, comments).
         if #available(iOS 18.0, *) { configuration.writingToolsBehavior = .limited }
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = EditorWebView(frame: .zero, configuration: configuration)
+        self.webView = webView
         super.init()
+        webView.onHardwareReturn = { [weak self] shift in self?.hardwareReturn(shift: shift) }
         content.add(WeakMessageHandler(self), name: "zadur")
         webView.isOpaque = false
         webView.backgroundColor = .clear
@@ -95,7 +97,7 @@ final class WebEditor: NSObject {
         // The editor scrolls itself; the page around it stays put.
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        Self.removeFormBar(from: webView)
+        Self.adaptTextView(of: webView)
         #if DEBUG
         if #available(iOS 16.4, *) { webView.isInspectable = true }  // Safari ▸ Develop ▸ Simulator
         #endif
@@ -104,19 +106,30 @@ final class WebEditor: NSObject {
         }
     }
 
-    /// WebKit puts a bar of its own above the keyboard, for web forms (arrows from field to
-    /// field, a tick): of no use for one text, and the format bar goes there. The view that
-    /// takes the keyboard (WebKit's content view) gets a subclass without it, as apps commonly do.
-    private static func removeFormBar(from webView: WKWebView) {
+    /// The view that takes the keyboard (WebKit's content view) gets a subclass, as apps commonly
+    /// do, with two changes:
+    /// - No bar of WebKit's own above the keyboard, for web forms (arrows from field to field,
+    ///   a tick): of no use for one text, and the format bar goes there.
+    /// - It takes the system's keyboard focus while it has the keyboard. Otherwise, with a
+    ///   hardware keyboard, iPadOS leaves that focus on the scene list: Return "selected" the
+    ///   scene instead of starting a new line, and the arrow keys went from scene to scene. Only
+    ///   once it has the keyboard: focused at the touch, WebKit put the cursor at the start of
+    ///   the text instead of where the writer tapped.
+    private static func adaptTextView(of webView: WKWebView) {
         guard let content = textView(of: webView) else { return }
         let base: AnyClass = type(of: content)
-        let name = NSStringFromClass(base) + "_ZadurWithoutFormBar"
+        let name = NSStringFromClass(base) + "_Zadur"
         var subclass: AnyClass? = NSClassFromString(name)
         if subclass == nil, let made = objc_allocateClassPair(base, name, 0) {
             let selector = #selector(getter: UIResponder.inputAccessoryView)
             let none: @convention(block) (AnyObject) -> UIView? = { _ in nil }
             if let method = class_getInstanceMethod(base, selector) {
                 class_addMethod(made, selector, imp_implementationWithBlock(none), method_getTypeEncoding(method))
+            }
+            let focusable = #selector(getter: UIView.canBecomeFocused)
+            let whileTyping: @convention(block) (UIResponder) -> Bool = { view in view.isFirstResponder }
+            if let method = class_getInstanceMethod(base, focusable) {
+                class_addMethod(made, focusable, imp_implementationWithBlock(whileTyping), method_getTypeEncoding(method))
             }
             objc_registerClassPair(made)
             subclass = made
@@ -139,6 +152,11 @@ final class WebEditor: NSObject {
         for responder in [webView, Self.textView(of: webView)].compactMap({ $0 as UIResponder? }) {
             responder.inputAssistantItem.trailingBarButtonGroups = []
         }
+    }
+
+    /// A Return from a hardware keyboard goes to the editor here, once (see `EditorWebView`).
+    private func hardwareReturn(shift: Bool) {
+        Task { _ = try? await call("window.zadur.enter(s); return true", ["s": shift]) }
     }
 
     func waitUntilReady() async {
@@ -234,11 +252,32 @@ final class WebEditor: NSObject {
     /// when the cursor is next to it.
     static let narrowWidth: CGFloat = 780
 
-    /// The text's size and the room for comments, from the editor's width.
-    func fit(width: CGFloat) {
+    /// The text's size and the room for comments, from the editor's width and the text size iOS
+    /// is set to (Settings › Display & Brightness › Text Size, `category`).
+    func fit(width: CGFloat, category: UIContentSizeCategory) {
         guard width > 0 else { return }
-        let narrow = width < Self.narrowWidth
-        let fontSize: Double = width < 500 ? 18 : 19
+        fitted = (width, category)
+        refit()
+    }
+
+    /// The writer's own factor on top of iOS's text size (the library's slider, the scene's
+    /// title menu): 1 is as iOS has it.
+    var textScale: Double = 1 {
+        didSet { if textScale != oldValue { refit() } }
+    }
+
+    /// The text's size in points: a little smaller on a phone, as large as iOS's own text has
+    /// grown (UIFontMetrics, as for body text), times the writer's factor.
+    static func fontSize(phone: Bool, category: UIContentSizeCategory, scale: Double) -> Double {
+        let base: CGFloat = phone ? 18 : 19
+        let system = UIFontMetrics(forTextStyle: .body).scaledValue(for: base, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+        return min(max((Double(system) * scale).rounded(), 12), 56)
+    }
+
+    private func refit() {
+        guard let fitted else { return }
+        let narrow = fitted.width < Self.narrowWidth
+        let fontSize = Self.fontSize(phone: fitted.width < 500, category: fitted.category, scale: textScale)
         guard (narrow, fontSize) != (lastFit.narrow, lastFit.fontSize) else { return }
         lastFit = (narrow, fontSize)
         Task {
@@ -246,7 +285,9 @@ final class WebEditor: NSObject {
                                 ["s": ["fontSize": fontSize], "narrow": narrow])
         }
     }
-    @ObservationIgnored private var lastFit: (narrow: Bool, fontSize: Double) = (false, 19)
+    @ObservationIgnored private var fitted: (width: CGFloat, category: UIContentSizeCategory)?
+    var fittedWidth: CGFloat { fitted?.width ?? 0 }
+    @ObservationIgnored private var lastFit: (narrow: Bool, fontSize: Double) = (false, 0)
 
     func format(_ format: Format) {
         Task { _ = try? await call("return window.zadur.format(kind)", ["kind": format.rawValue]) }
@@ -296,6 +337,32 @@ extension WebEditor: WKScriptMessageHandler {
         default:
             break
         }
+    }
+}
+
+/// The editor's web view. A Return from a hardware keyboard could make two new lines: CodeMirror
+/// lets WebKit insert the line on iOS and replays the key itself if WebKit takes longer than
+/// 50 ms. So the app takes a hardware Return before WebKit does and hands it to the editor, once,
+/// with the same bindings as Enter on the Mac. The on-screen keyboard's Return doesn't come as a
+/// key command and goes its usual way. While text is being composed (marked text, as with
+/// Japanese input or a dead key), Return confirms it and isn't taken.
+final class EditorWebView: WKWebView {
+    var onHardwareReturn: ((_ shift: Bool) -> Void)?
+
+    private lazy var returnCommands: [UIKeyCommand] = ([[], [.shift]] as [UIKeyModifierFlags]).map { flags in
+        let command = UIKeyCommand(input: "\r", modifierFlags: flags, action: #selector(hardwareReturn(_:)))
+        command.wantsPriorityOverSystemBehavior = true
+        return command
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        let composing = (scrollView.subviews.first { NSStringFromClass(type(of: $0)).hasPrefix("WKContent") }
+            as? UITextInput)?.markedTextRange != nil
+        return (super.keyCommands ?? []) + (composing ? [] : returnCommands)
+    }
+
+    @objc private func hardwareReturn(_ command: UIKeyCommand) {
+        onHardwareReturn?(command.modifierFlags.contains(.shift))
     }
 }
 

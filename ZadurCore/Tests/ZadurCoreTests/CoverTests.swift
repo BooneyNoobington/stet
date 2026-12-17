@@ -8,15 +8,37 @@ import XCTest
 /// Setting, replacing and removing a book's cover image.
 final class CoverTests: TempDirTestCase {
     /// A plain colored picture in the given format.
-    static func image(_ type: UTType, width: Int = 60, height: Int = 90, at url: URL) throws {
+    static func image(_ type: UTType, width: Int = 60, height: Int = 90, properties: [CFString: Any]? = nil, at url: URL) throws {
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.7, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         let picture = try XCTUnwrap(context.makeImage())
         let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(destination, picture, nil)
+        CGImageDestinationAddImage(destination, picture, properties as CFDictionary?)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
+    }
+
+    static func properties(of url: URL) -> [CFString: Any] {
+        CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) } as? [CFString: Any] ?? [:]
+    }
+
+    /// A photo's location doesn't travel with the book; the picture does, as it was.
+    func testTheCoverDoesNotSayWhereAPhotoWasTaken() async throws {
+        let book = try await Book.create(at: temp.appendingPathComponent("Ort.crea"), title: "Ort", author: "Test")
+        let photo = temp.appendingPathComponent("foto.jpg")
+        try Self.image(.jpeg, properties: [
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 48.77, kCGImagePropertyGPSLatitudeRef: "N",
+                                            kCGImagePropertyGPSLongitude: 9.18, kCGImagePropertyGPSLongitudeRef: "E"],
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "Testkamera"],
+        ], at: photo)
+        XCTAssertNotNil(Self.properties(of: photo)[kCGImagePropertyGPSDictionary], "the test photo has a location")
+
+        try book.setCover(from: photo)
+        let cover = try XCTUnwrap(book.coverURL)
+        XCTAssertEqual(book.manifest.cover, "assets/cover.jpg")
+        XCTAssertNil(Self.properties(of: cover)[kCGImagePropertyGPSDictionary])
+        XCTAssertEqual(CoverFile.pixelSize(of: cover), CGSize(width: 60, height: 90))
     }
 
     func testSetReplaceAndRemove() async throws {
