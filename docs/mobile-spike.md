@@ -26,7 +26,9 @@
 
 **Update (2026-12-17):** HTTPS only, no SSH. libgit2 is built without libssh2 and Mbed TLS, so the app's only encryption is Apple's. An App Store release then needs no export documents, in France too (see [testflight.md](testflight.md#encryption)). A book that came over SSH asks for its HTTPS address at the next *Abgleichen*; touching and holding *Abgleichen* changes a book's server address at any time. The device's SSH key is removed from its keychain. See [Name and token (HTTPS)](#name-and-token-https).
 
-This is a spike, not a product: no feedback inbox or signing yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
+**Update (2026-12-18):** signatures and timestamps: versions and milestones signed with the device's own key, trusted timestamps, and proofs anyone can check, see [Signatures and timestamps](#signatures-and-timestamps).
+
+This is a spike, not a product: no feedback inbox or export yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
 
 ## Run it
 
@@ -152,9 +154,21 @@ The Mac's version menu is in the menu under the book's title: the versions of th
 - **Starting:** a name, and if something isn't saved yet, whether it goes into the experiment or is first saved as a version of the open one. Choosing another version saves the open one first.
 - **Adopting:** *„…“ übernehmen …* lists what the experiment changed since it started, scene by scene with the words gained or lost (for the open experiment after saving what's new in it, on the Mac too). *Alles übernehmen* opens the main version and merges in memory as a sync does (`BookMerge`, formerly `ServerMerge`). Where both changed the same passage, the same screen asks, with *Hauptfassung* and *Experiment* as the sides and *Abbrechen*. The version says `Experiment „…“ übernommen` with `Crea-Adopted-From`, as on the Mac. *Nur ausgewählte Szenen* copies those scenes into the main version as one version; a new scene goes where the experiment has it.
 - **Adopted:** an experiment counts as adopted once the main version has all of it and has gone on. A fresh one, with nothing of its own yet, no longer does (the Mac called it adopted until 2026-12-17).
-- **Milestones:** a name and a note; what's new is saved first, then the version gets an annotated tag `milestone/<name>`, unsigned on the device. The Verlauf shows them with a flag, an export's mark plainer.
+- **Milestones:** a name and a note; what's new is saved first, then the version gets an annotated tag `milestone/<name>`, signed if versions are. The Verlauf shows them with a flag, an export's mark plainer.
 - **Sync:** the server's experiments come in as on the Mac (forward where they can, a warning where both sides went on, shelved where another device shelved them), and this device's experiments, shelvings, snapshots and new milestones go out; tags the server doesn't have yet are sent one by one. Fetching no longer prunes tags, so a milestone that isn't on the server yet stays. While an experiment is open, a main version that both sides went on with waits: in the main version, *Abgleichen* brings both together.
 - Tried in the simulator on the example book: starting with unsaved changes, writing in the experiment, adopting one scene, a milestone and its flag in the Verlauf, adopting the rest with a passage decided for the experiment (a version with two parents and the trailers), shelving and bringing back. Sync over HTTP wasn't tried, because the test server couldn't listen in my sandbox; `ExperimentTests` checks sync with two copies of a book and a server folder.
+
+## Signatures and timestamps
+
+Both are off until the writer turns them on, for all books: *Einstellungen › Signatur & Zeitstempel*. The rules and reasons are in DESIGN.md §14; the code for receipts, stamps, checks and proofs is ZadurKit's, the same as on the Mac.
+
+- **The key:** made on the device with CryptoKit (Ed25519) and kept in its keychain, only there. The settings show its fingerprint; touching and holding it copies the public key, for Gitea's *SSH-/GPG-Schlüssel*, say.
+- **Signed versions with libgit2:** it builds a version's content (`git_commit_create_buffer`), CryptoKit signs it in git's SSH format, and `git_commit_create_with_signature` writes it; then the branch moves, only if it's still where it was. A milestone's tag is written the same way (`git_tag_create_from_buffer`).
+- **Timestamps** are notes (`refs/notes/crea-stamps`). libgit2 can't merge notes, so `GitRepository.mergeNotes` does what git's `cat_sort_uniq` does. A sync fetches the server's notes, joins both sides and sends the result; a loaded book's notes come along as well.
+- **Where it shows:** a seal and a small clock at each version in the Verlauf; tapping a version in *Versionen des Buchs* shows who signed it and when it was stamped, and saves its proof. *Nachweise*, in the menu under the book's title, has the book's state, *Zeitstempel jetzt holen*, and *Datei prüfen …* for a file that was exported on the Mac.
+- **A proof** is made in a temporary folder, and the Files dialog puts it where the writer wants.
+- `scripts/test-mobile-signing.sh <simulator UDID>` checks it against the Mac, both ways (throwaway keys, a local authority). The Mac's git accepts the device's versions and milestone (`git tag -v`, `git fsck --strict`), and openssl, shasum and ssh-keygen accept its proof.
+- Tried in the simulator on the example book with the real services: turning both on, *Dienste testen*, a signed version with both stamps a moment later, its page, and a proof saved in Files; on the Mac, every command in that proof's read-me worked (macOS's own openssl refuses Sectigo's stamp, as the read-me says). Not tried: a real device, and sending stamps to a server over HTTPS (`ProofTests` uses a server folder).
 
 ## Wiki and notes
 
@@ -238,6 +252,9 @@ Two things about iOS met on the way:
 | `ZadurMobile/Sources/LibGit2Engine.swift` | ZadurKit's `GitEngine` on libgit2, for `BookVersions`; every call on the app's one git queue |
 | `ZadurMobile/Sources/BookMerge.swift`, `MergeView.swift` | Merging with the server's version or with an experiment being adopted, and the screen that asks the writer |
 | `ZadurMobile/Sources/AppModel+Versions.swift`, `ExperimentViews.swift` | Experiments and milestones: the version menu, starting an experiment, adopting, a milestone |
+| `ZadurMobile/Sources/DeviceSigning.swift` | The device's signing key in the keychain, and signing with it |
+| `ZadurMobile/Sources/AppModel+Proofs.swift`, `ProofViews.swift` | Signatures, timestamps and proofs: the settings, the signs in the Verlauf, *Nachweise*, *Datei prüfen …* (`Zadur/Sources/SignatureSeal.swift` is shared with the Mac) |
+| `ZadurMobile/Info.plist` | Only the exception for the timestamp services' http addresses; Xcode generates the rest |
 | `ZadurMobile/Sources/WebEditor.swift` | The Mac's editor (`editor/`) in a web view: loading and reading a scene's text, settings, the format bar |
 | `ZadurMobile/Sources/HistoryViews.swift` | The Verlauf: a scene's versions and snapshots, comparing, bringing one back |
 | `ZadurMobile/Sources/StatsSheets.swift` | The statistics and the timeline as sheets, around the views shared with the Mac (`Zadur/Sources/WritingStatsView.swift`, `StoryTimelineView.swift`) |
@@ -254,7 +271,7 @@ Two things about iOS met on the way:
 | `scripts/upload-testflight.sh`, `ZadurMobile/Resources/PrivacyInfo.xcprivacy` | Build, sign and upload to App Store Connect for TestFlight; Apple's privacy manifest ([docs/testflight.md](testflight.md)) |
 | `ZadurMobile/Sources/AboutViews.swift` | *Über Zadur*: the version and build, and the licences from `LICENSE` and `THIRD-PARTY-NOTICES.md` |
 | `ZadurMobile/TestServer/` | Test servers, `BookMaker` (Mac side, uses ZadurCore) and `measure.sh` |
-| `scripts/test-mobile-merge.sh`, `ZadurMobile/Tests/` | Compares the app's merging with the Mac's |
+| `scripts/test-mobile-merge.sh`, `scripts/test-mobile-signing.sh`, `ZadurMobile/Tests/` | Compare the app's merging, signatures and timestamps with the Mac's |
 
 ## What works
 
@@ -335,14 +352,14 @@ ZadurCore doesn't build for iOS as a whole. I compiled every file for the iOS si
 | `Git.swift`, `Tools.swift`, `RepositoryGuard.swift`, `Backup.swift`, `Exporter.swift`, `Keys.swift` | `Process` (running git, ssh-keygen, pandoc …) |
 | `Safety.swift`, `Signing.swift` | `FileManager.homeDirectoryForCurrentUser` |
 | `ServerLogin.swift` | `SecKeychain`, `kSecUseKeychain` (the Mac's file keychains) |
-| `Timestamp.swift` | `CMSDecoder` (Mac-only CMS API for timestamp tokens) |
+| `Timestamp.swift` | `CMSDecoder` (Mac-only CMS API for timestamp tokens); in ZadurKit since 2026-12-18, with a reader of its own |
 
 The other 26 compile, but many need `Git` at runtime: `Book`, `Sync`, `Adoption`, `Experiments`, `Importer`, `Proofs`, `Stats`, `HistoryGraph`, `BookCopy`, `Feedback`.
 
 - **ZadurKit** (since 2026-12-17): the portable files are a library of their own in the ZadurCore package (`ZadurCore/Sources/ZadurKit`), built for macOS and iOS. ZadurCore re-exports it, so the Mac app's `import ZadurCore` is unchanged; the app links it (`import ZadurKit`) instead of compiling files by path. In it: `ZadurKit.swift` (`ZadurID`, `TextStats`, `Slug`, `Snapshots`), `Manifest.swift`, `SceneFile.swift`, `Merging.swift`, `WordDiff.swift`, `WikiModel.swift` (split from `Wiki.swift`; it also has the rules for scene, chapter and part facts), `CriticMarkup.swift` (split from `Notes.swift`), `SpellingRules.swift` (from the Mac's `Spelling.swift`), `CoverFile.swift` (from `Cover.swift`), `Rights.swift`, `Typography.swift` (its export part, `Typography.apply`, stayed in `Export.swift`) and `TextSearch.swift`, with Yams. What only ZadurCore needs of them is `package`, what the app needs is `public`.
 - **Ported to libgit2:** `Git` (the subset that's needed) → `GitRepository`; `Book.saveVersion` → `MobileBook.saveVersion`; a reduced `Sync`.
 
-The git engine is behind a small interface since 2026-12-17 (`GitEngine`, DESIGN.md §16): snapshots and a scene's history, statistics from commit trailers, and experiments and milestones are ZadurKit's `BookVersions` in both apps; signing follows. The Mac would keep the git program, iOS would use libgit2, or one day both use libgit2. The Mac's merge rules already are such a part (`Merging.swift`).
+The git engine is behind a small interface since 2026-12-17 (`GitEngine`, DESIGN.md §16): snapshots and a scene's history, statistics from commit trailers, and experiments and milestones are ZadurKit's `BookVersions` in both apps, and timestamps its `BookStamps` (since 2026-12-18). The Mac would keep the git program, iOS would use libgit2, or one day both use libgit2. The Mac's merge rules already are such a part (`Merging.swift`).
 
 ## Open questions
 
@@ -350,7 +367,7 @@ The git engine is behind a small interface since 2026-12-17 (`GitEngine`, DESIGN
 - **Where the working copy lives.** The spike keeps books in the app's own container (`Documents/Books`, visible in Files under *On My iPad › Zadur*). Recommendation: keep it there, not in iCloud Drive. iCloud syncs folders file by file and evicts files to save space ("Optimise Storage"), so a `.git` folder can break the way DESIGN.md warns about for Nextcloud on the Mac. The git server is the sync. The app container is in the device backup.
 - **Merges and conflicts** (solved 2026-12-11): see [Merging](#merging).
 - **Who wrote a version** (solved 2026-12-11). iOS has no git config, so the app has its own name and e-mail, asked for when a book is first open and suggested from the book's last version. Without them, versions fall back to the book's first author with `zadur@localhost`, as on a Mac without git config.
-- **What the spike leaves out.** Experiments (branches), milestones (tags: fetched, not sent), the feedback inbox, signing (the Mac uses ssh-keygen/gpg; on iOS it would need its own sshsig in CryptoKit), timestamps (`CMSDecoder` is Mac-only), and export (see licences).
+- **What the spike leaves out.** The feedback inbox, and export (see licences). Experiments and milestones came on 2026-12-17, signing and timestamps on 2026-12-18.
 - **HTTPS.** Works in the simulator (see [Name and token (HTTPS)](#name-and-token-https)). libgit2 uses Apple's SecureTransport here, which Apple deprecated long ago but still ships. libgit2 2.0 is in RC; check whether it keeps SecureTransport. Otherwise use mbedTLS with a CA bundle, or a custom libgit2 transport on `URLSession`.
 - **iOS life cycle.** The app asks iOS for a little more time when it's left during a sync (not tried on a device), and sync could run when the book opens or closes.
 - **Editor** (solved 2026-12-12): the Mac's editor, see [The editor](#the-editor).

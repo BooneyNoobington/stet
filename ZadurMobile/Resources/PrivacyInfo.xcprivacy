@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Zadur mobile's privacy manifest, which Apple requires for uploads.
-  Zadur collects nothing and tracks no one: books go only to the server the writer enters.
+  Zadur collects nothing and tracks no one: books go only to the server the writer enters,
+  and timestamp services (if turned on) get only a checksum.
   The system functions below are ones Apple asks a reason for:
     UserDefaults   the app's own settings (server address, who writes, spelling on/off)
     file dates     libgit2 compares the dates of the book's files inside the app's container

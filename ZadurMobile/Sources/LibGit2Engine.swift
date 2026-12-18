@@ -131,6 +131,35 @@ final class LibGit2Engine: GitEngine {
         try await onQueue { try $0.createTag(name, at: revision, message: message, author: author) }
     }
 
+    // MARK: Notes and signatures
+
+    func notes(in ref: String) async -> [String: String] {
+        (try? await onQueue { try $0.notes(in: ref) }) ?? [:]
+    }
+
+    func setNote(_ text: String, on commit: String, in ref: String, fallbackName: String) async throws {
+        let author = author ?? .fallback(fallbackName)
+        try await onQueue { try $0.setNote(text, on: Self.id(commit), in: ref, author: author) }
+    }
+
+    func mergeNotes(_ other: String, into ref: String, fallbackName: String) async throws {
+        let author = author ?? .fallback(fallbackName)
+        try await onQueue { try $0.mergeNotes(other, into: ref, author: author) }
+    }
+
+    func signatures(of revisions: [String], knownKeys: [SSHPublicKey]) async -> [String: SignatureInfo] {
+        (try? await onQueue { repository in
+            var found: [String: SignatureInfo] = [:]
+            for revision in revisions {
+                guard let commit = repository.find("\(revision)^{commit}") else { continue }
+                found[revision] = repository.signature(of: commit).map {
+                    SignatureInfo(armored: $0.signature, payload: $0.payload, knownKeys: knownKeys, date: $0.date)
+                } ?? .unsigned
+            }
+            return found
+        }) ?? [:]
+    }
+
     private static func id(_ hex: String) throws -> git_oid {
         var id = git_oid()
         try LibGit2.check(git_oid_fromstr(&id, hex), "oid")

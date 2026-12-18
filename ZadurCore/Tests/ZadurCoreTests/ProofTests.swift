@@ -321,7 +321,7 @@ final class ProofTests: TempDirTestCase {
                                          to: folder, anchors: [tsa.caCertificate])
         XCTAssertTrue(try read("Beleg.txt", in: folder).hasPrefix("Stet-Beleg 1\n"))
         let check = try Tools.run(Tools.openssl, ["ts", "-verify", "-data", "Beleg.txt", "-in", "Zeitstempel – Dienst A.tsr",
-                                                  "-CAfile", tsa.caPEM.path, "-untrusted", "Zertifikate – Dienst A.pem"], in: folder)
+                                                  "-CAfile", tsa.caPEM.path, "-untrusted", "Zertifikate-Dienst-A.pem"], in: folder)
         XCTAssertTrue((check.text + check.errors).contains("Verification: OK"), check.errors)
     }
 
@@ -392,7 +392,7 @@ final class ProofTests: TempDirTestCase {
                                          to: folder, anchors: [tsa.caCertificate])
         let fm = FileManager.default
         for name in ["LIESMICH.txt", "Beleg.txt", "Beleg.txt.sig", "Schlüssel.allowed_signers", "Zeitstempel – Dienst A.tsr",
-                     "Zeitstempel – Dienst B.tsr", "Zertifikate – Dienst A.pem", "Buch/manuscript.yaml"] {
+                     "Zeitstempel – Dienst B.tsr", "Zertifikate-Dienst-A.pem", "Buch/manuscript.yaml"] {
             XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent(name).path), name)
         }
 
@@ -403,7 +403,7 @@ final class ProofTests: TempDirTestCase {
         // 2. The stamps (with the test CA in place of the system's roots).
         for name in ["Dienst A", "Dienst B"] {
             let check = try Tools.run(Tools.openssl, ["ts", "-verify", "-data", "Beleg.txt", "-in", "Zeitstempel – \(name).tsr",
-                                                      "-CAfile", tsa.caPEM.path, "-untrusted", "Zertifikate – \(name).pem"], in: folder)
+                                                      "-CAfile", tsa.caPEM.path, "-untrusted", "Zertifikate-\(name.replacingOccurrences(of: " ", with: "-")).pem"], in: folder)
             XCTAssertTrue((check.text + check.errors).contains("Verification: OK"), check.errors)
         }
         // 3. The signature.
@@ -444,7 +444,7 @@ final class ProofTests: TempDirTestCase {
         let folder = temp.appendingPathComponent("Nachweis Datei")
         _ = try await Proof.writeFile(file, of: book, stamps: found, signing: nil, to: folder, anchors: [tsa.caCertificate])
         let check = try Tools.run(Tools.openssl, ["ts", "-verify", "-data", "Roman.pdf", "-in", "Zeitstempel – Dienst A.tsr",
-                                                  "-CAfile", tsa.caPEM.path, "-untrusted", "Zertifikate – Dienst A.pem"], in: folder)
+                                                  "-CAfile", tsa.caPEM.path, "-untrusted", "Zertifikate-Dienst-A.pem"], in: folder)
         XCTAssertTrue((check.text + check.errors).contains("Verification: OK"), check.errors)
         XCTAssertTrue(try read("LIESMICH.txt", in: folder).contains(Data("%PDF-Probe".utf8).sha256.hex))
     }
@@ -475,6 +475,35 @@ final class ProofTests: TempDirTestCase {
     }
 
     // MARK: Real services (only on request)
+
+    /// The openssl commands in the read-me, word for word, with every openssl on this Mac: they
+    /// must work as a reader types them. Only the roots are the test authority's.
+    func testTheReadMesCommandsWork() async throws {
+        let tsa = try LocalTestTSA(in: temp.appendingPathComponent("tsa-readme"))
+        let book = try await Book.create(at: temp.appendingPathComponent("Liesmich.crea"), title: "Probe", author: "Test")
+        // Names that a shell or openssl could take apart, and one that isn't a file name.
+        let services = ["Dienst A", "Dienst-A", "Amt für Zeit, Abt. 2", "a/b \"$(touch oh-nein)\""].enumerated().map {
+            TimestampAuthority(name: $0.element, url: "http://\($0.offset).test")
+        }
+        try await book.queueVersionStamp()
+        let run = await book.processStamps(authorities: services, client: tsa.client)
+        XCTAssertEqual(run.stamped, services.count)
+        let head = await book.git.headCommit()
+        let commit = try XCTUnwrap(head)
+        let folder = temp.appendingPathComponent("Nachweis Liesmich")
+        _ = try await Proof.writeVersion(commit, of: book, stamps: await book.stamps()[commit] ?? [], signing: nil, versionSignature: nil, to: folder, anchors: [tsa.caCertificate])
+        let readme = try String(contentsOf: folder.appendingPathComponent("LIESMICH.txt"), encoding: .utf8)
+        let commands = readme.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.hasPrefix("openssl ts -verify ") }
+        XCTAssertEqual(commands.count, services.count)
+        for tool in [Tools.openssl, URL(fileURLWithPath: "/opt/homebrew/opt/openssl/bin/openssl")] where FileManager.default.isExecutableFile(atPath: tool.path) {
+            for command in commands {
+                let line = command.replacingOccurrences(of: "/etc/ssl/cert.pem", with: "'\(tsa.caPEM.path)'")
+                let check = try Tools.run(URL(fileURLWithPath: "/bin/sh"), ["-c", "'\(tool.path)'" + line.dropFirst("openssl".count)], in: folder)
+                XCTAssertTrue((check.text + check.errors).contains("Verification: OK"), "\(tool.path): \(command)\n\(check.errors)")
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("oh-nein").path))
+    }
 
     func testLiveAuthorities() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["ZADUR_LIVE_TSA"] == "1", "set ZADUR_LIVE_TSA=1 to ask the real services")

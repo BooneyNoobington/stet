@@ -379,7 +379,7 @@ extension BookVersions {
 
     /// What a sync sends, besides the tags: every branch that is new here or ahead of the
     /// server's (behind or both: that would lose work), the server's old name of an experiment
-    /// shelved here, `notes` that exist here, and this device's snapshots (forced: they are only
+    /// shelved here, `notes` that are new here, and this device's snapshots (forced: they are only
     /// ever this device's).
     public func pushSpecs(remote: String, device: String, notes: [String] = []) async -> [String] {
         var specs: [String] = []
@@ -400,9 +400,37 @@ extension BookVersions {
                 specs.append(":refs/heads/\(active)")
             }
         }
-        for ref in notes where await engine.resolve(ref) != nil { specs.append("\(ref):\(ref)") }
+        for ref in notes {
+            guard let ours = await engine.resolve(ref), ours != (await engine.resolve(Self.serverNotes(ref, remote))) else { continue }
+            specs.append("\(ref):\(ref)")
+        }
         let snapshot = Snapshots.ref(device: device)
         if await engine.resolve(snapshot) != nil { specs.append("+\(snapshot):\(snapshot)") }
         return specs
+    }
+
+    // MARK: Notes
+
+    /// Notes that travel with the book: version notes and timestamps.
+    public static let syncedNotes = ["refs/notes/commits", BookStamps.notesRef, BookStamps.legacyNotesRef]
+
+    /// Where a fetch puts the server's `ref`: apart from this device's.
+    private static func serverNotes(_ ref: String, _ remote: String) -> String {
+        "refs/notes/\(remote)/" + ref.dropFirst("refs/notes/".count)
+    }
+
+    /// After a fetch: the server's notes with this device's. Both sides' lines are kept (every
+    /// line of a note stands on its own).
+    public func mergeNotes(remote: String, fallbackName: String) async throws {
+        for ref in Self.syncedNotes {
+            let server = Self.serverNotes(ref, remote)
+            guard let theirs = await engine.resolve(server) else { continue }
+            guard let ours = await engine.resolve(ref) else {
+                try await engine.setReference(ref, to: theirs)
+                continue
+            }
+            if ours == theirs { continue }
+            try await engine.mergeNotes(server, into: ref, fallbackName: fallbackName)
+        }
     }
 }

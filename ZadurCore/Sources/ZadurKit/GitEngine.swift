@@ -93,7 +93,7 @@ public protocol GitEngine: AnyObject {
     /// out), written without touching the book's index.
     func workingTree() async throws -> String
 
-    /// A new, unsigned commit of `tree` that no ref points to yet. By the identity the engine
+    /// A new commit of `tree` that no ref points to yet, never signed (snapshots). By the identity the engine
     /// knows (git's settings on the Mac, the writer's name on the device), else `fallbackName`.
     func commit(tree: String, parents: [String], message: String, fallbackName: String) async throws -> String
 
@@ -136,8 +136,25 @@ public protocol GitEngine: AnyObject {
     /// stands for, newest first.
     func tags(under prefix: String) async -> [GitTag]
 
-    /// An annotated tag on `revision`. By the identity the engine knows, else `fallbackName`.
+    /// An annotated tag on `revision`, signed if the writer signs their versions. By the
+    /// identity the engine knows, else `fallbackName`.
     func createTag(_ name: String, at revision: String, message: String, fallbackName: String) async throws
+
+    // MARK: Notes and signatures
+
+    /// The notes under `ref` (`refs/notes/…`), by the commit they're on; empty without any.
+    func notes(in ref: String) async -> [String: String]
+
+    /// Replaces the note on `commit` under `ref`. Never signed.
+    func setNote(_ text: String, on commit: String, in ref: String, fallbackName: String) async throws
+
+    /// Brings `other`'s notes into `ref`, which exists: where both have one for a commit, the
+    /// lines of both, sorted, each once (`git notes merge --strategy=cat_sort_uniq`).
+    func mergeNotes(_ other: String, into ref: String, fallbackName: String) async throws
+
+    /// The signature on each of `revisions`, checked against the SSH keys in `knownKeys` (and
+    /// for certificates, the device's roots).
+    func signatures(of revisions: [String], knownKeys: [SSHPublicKey]) async -> [String: SignatureInfo]
 }
 
 /// A tag as `git for-each-ref refs/tags` reads it.

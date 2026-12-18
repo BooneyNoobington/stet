@@ -395,6 +395,7 @@ struct BookView: View {
     @State private var showsVersions = false
     @State private var showsStats = false
     @State private var showsTimeline = false
+    @State private var showsProofs = false
     @State private var asksForAuthor = false
     @State private var deleting: SceneRow?
 
@@ -494,6 +495,7 @@ struct BookView: View {
                 Section {
                     Button("Statistik", systemImage: "chart.bar") { showsStats = true }
                     Button("Zeitleiste", systemImage: "calendar") { showsTimeline = true }
+                    Button("Nachweise", systemImage: "checkmark.seal") { showsProofs = true }
                 }
                 VersionMenuItems()
             }
@@ -589,6 +591,7 @@ struct BookView: View {
         .sheet(isPresented: $showsVersions) { VersionsSheet { showsVersions = false } }
         .sheet(isPresented: $showsStats) { StatsSheet { showsStats = false } }
         .sheet(isPresented: $showsTimeline) { TimelineSheet { showsTimeline = false } }
+        .sheet(isPresented: $showsProofs) { ProofSheet() }
         .sheet(item: $model.versionSheet) { VersionSheetView(sheet: $0) }
         .sheet(isPresented: $model.showsWiki) { WikiSheet() }
         .sheet(isPresented: $model.showsComments) { CommentsSheet() }

@@ -461,4 +461,27 @@ extension Git: GitEngine {
         let identity = await identityArguments(fallbackName: fallbackName)
         try await run(identity + ["tag", "--annotate", "--file=-", name, revision], input: Data(message.utf8))
     }
+
+    // MARK: Notes
+
+    public func notes(in ref: String) async -> [String: String] {
+        guard await resolve(ref) != nil, let list = try? await run(["notes", "--ref=\(ref)", "list"]) else { return [:] }
+        let pairs = list.string.split(separator: "\n").compactMap { line -> (note: String, commit: String)? in
+            let parts = line.split(separator: " ")
+            return parts.count == 2 ? (String(parts[0]), String(parts[1])) : nil
+        }
+        guard let contents = try? await blobs(pairs.map(\.note)) else { return [:] }
+        return Dictionary(pairs.compactMap { pair in contents[pair.note].map { (pair.commit, String(decoding: $0, as: UTF8.self)) } },
+                          uniquingKeysWith: { first, _ in first })
+    }
+
+    public func setNote(_ text: String, on commit: String, in ref: String, fallbackName: String) async throws {
+        let identity = await identityArguments(fallbackName: fallbackName, sign: false)
+        try await run(identity + ["notes", "--ref=\(ref)", "add", "--force", "--file=-", commit], input: Data(text.utf8))
+    }
+
+    public func mergeNotes(_ other: String, into ref: String, fallbackName: String) async throws {
+        let identity = await identityArguments(fallbackName: fallbackName, sign: false)
+        try await run(identity + ["notes", "--ref=\(ref)", "merge", "--quiet", "--strategy=cat_sort_uniq", other], allowedStatus: [0, 1])
+    }
 }

@@ -36,6 +36,7 @@ final class MobileBook {
             try Data(Manifest.gitignore.utf8).write(to: url.appendingPathComponent(".gitignore"))
             let book = try MobileBook(url: url, repository: GitRepository.create(at: url))
             try Data(new.scene.serialized().utf8).write(to: book.sceneURL(new.scene.id))
+            _ = DeviceSigning.register(inBook: url)
             _ = try book.repository.commitAll(message: new.message, author: author ?? .fallback("Zadur"))
             return book
         } catch {
@@ -140,8 +141,9 @@ final class MobileBook {
     /// such as `Bearbeitet: „Am Steg“ · +12 Wörter` and the `Crea-` trailers. Returns nil when
     /// nothing changed.
     func saveVersion(author: Author? = nil, activeMinutes: Int? = nil, subject: String? = nil, extraTrailers: [String] = []) throws -> SaveResult? {
-        let changed = try repository.changedPaths()
+        var changed = try repository.changedPaths()
         guard !changed.isEmpty else { return nil }
+        if DeviceSigning.register(inBook: url) { changed = try repository.changedPaths() }
         var before: [String: Data] = [:]
         for path in VersionMessage.comparedPaths(changed) { before[path] = repository.contents(of: path) }
         let message = VersionMessage(
@@ -221,6 +223,7 @@ final class MobileBook {
         lap("Holen")
         result.integration = try await onQueue { try self.integrate(author: author) }
         let versions = versions(author: author)
+        try await versions.mergeNotes(remote: GitRepository.remoteName, fallbackName: fallbackAuthor.name)
         result.experiments = try await versions.integrateExperiments(remote: GitRepository.remoteName, current: await versions.currentBranch()) {
             _ = try await self.onQueue { try self.saveVersion(author: author) }
         }
@@ -311,10 +314,10 @@ final class MobileBook {
 
     /// Sends what the server doesn't have, as the Mac does (`BookVersions.pushSpecs`): every
     /// branch that is new here or ahead, experiments shelved here, milestones the server lacks,
-    /// this device's snapshots (Crea spec §9.7; a server may refuse them). False if there was
+    /// timestamps, this device's snapshots (Crea spec §9.7; a server may refuse them). False if there was
     /// nothing but snapshots to send.
     func push(credentials: GitCredentials, device: String = DeviceID.current) async throws -> Bool {
-        let specs = await versions().pushSpecs(remote: GitRepository.remoteName, device: device)
+        let specs = await versions().pushSpecs(remote: GitRepository.remoteName, device: device, notes: BookVersions.syncedNotes)
         return try await onQueue { try self.send(specs, credentials: credentials) }
     }
 
@@ -322,6 +325,8 @@ final class MobileBook {
     private func pushNow(credentials: GitCredentials, device: String) throws {
         // Only what `pushSpecs` would say for a server that has nothing yet.
         var specs = repository.references(matching: "refs/heads/*").map { "\($0):\($0)" }
+        // The server's own notes come in, and go back together with these, at the next sync.
+        specs += BookVersions.syncedNotes.filter { repository.resolve($0) != nil && serverRefs?.contains($0) != true }.map { "\($0):\($0)" }
         let snapshots = Snapshots.ref(device: device)
         if repository.resolve(snapshots) != nil { specs.append("+\(snapshots):\(snapshots)") }
         _ = try send(specs, credentials: credentials)
@@ -347,6 +352,29 @@ final class MobileBook {
         let start = Date()
         defer { timings.append((label, Date().timeIntervalSince(start))) }
         return try body()
+    }
+}
+
+// MARK: - Signatures and timestamps
+
+extension MobileBook {
+    /// The book's receipts and timestamps (ZadurKit's `BookStamps`), with libgit2.
+    func stamps(author: Author? = nil) -> BookStamps {
+        BookStamps(engine: LibGit2Engine(repository, author: author), url: url, fallbackName: fallbackAuthor.name)
+    }
+
+    /// The signature on each version: SSH keys by those the book knows (`signers/`) and this
+    /// device's own, certificates by iOS's roots.
+    func signatures(of commits: [String]) async -> [String: SignatureInfo] {
+        var keys = BookSigners(inBook: url).all().map(\.key)
+        if let own = DeviceSigning.current?.publicKey { keys.append(own) }
+        return await LibGit2Engine(repository).signatures(of: commits, knownKeys: keys)
+    }
+
+    /// Fetches the notes of a book that was just loaded (a clone brings only branches and tags).
+    func fetchNotes(credentials: GitCredentials) async throws {
+        serverRefs = try await onQueue { try self.repository.fetch(context: RemoteContext(credentials: credentials)) }
+        try await versions().mergeNotes(remote: GitRepository.remoteName, fallbackName: fallbackAuthor.name)
     }
 }
 

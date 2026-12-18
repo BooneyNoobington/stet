@@ -1,6 +1,6 @@
 # Datenschutz bei Zadur für iPhone und iPad
 
-Stand: 14. Dezember 2026
+Stand: 18. Dezember 2026
 
 ## Kurz gesagt
 
@@ -16,7 +16,15 @@ Mit jeder Version speichert Zadur den Namen und die E-Mail-Adresse, die du unter
 
 ## Zugangsdaten
 
-Für den Server erzeugt Zadur auf deinem Gerät einen eigenen SSH-Schlüssel. Er verlässt das Gerät nicht. Benutzernamen und Zugangs-Token für einen Server bewahrt der Schlüsselbund deines Geräts auf.
+Benutzernamen und Zugangs-Token für einen Server bewahrt der Schlüsselbund deines Geräts auf.
+
+## Signatur und Zeitstempel
+
+Beides ist ausgeschaltet, bis du es unter „Signatur & Zeitstempel“ einschaltest.
+
+Für die Signatur erzeugt Zadur einen Schlüssel auf deinem Gerät. Er bleibt im Schlüsselbund dieses Geräts. Sein öffentlicher Teil steht im Buch und reist mit ihm, damit andere die Signatur prüfen können.
+
+Für einen Zeitstempel schickt Zadur eine Prüfsumme an die eingestellten Dienste. Voreingestellt sind DigiCert und Sectigo. Aus der Prüfsumme lässt sich dein Text nicht zurückgewinnen. Die Dienste erfahren aber die IP-Adresse deines Geräts und wann du stempelst. Was sie damit tun, steht in ihren Datenschutzerklärungen. Die Dienste kannst du ändern. „Dienste testen“ schickt jedem Dienst eine zufällige Prüfsumme.
 
 ## Was die Entwickler erfahren
 

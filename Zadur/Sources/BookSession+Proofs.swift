@@ -183,19 +183,8 @@ extension BookSession {
     var lastStamp: StampRecord? { stamps.values.flatMap { $0 }.max { $0.time < $1.time } }
 
     var proofSummary: String {
-        var parts = [proofs.signing == nil ? "Nicht signiert" : "Signiert"]
-        if !proofs.timestampsOn {
-            parts.append("Zeitstempel aus")
-        } else if isStamping {
-            parts.append("Stempel wird geholt …")
-        } else if pendingStampCount > 0 {
-            parts.append("\(pendingStampCount) Stempel ausstehend")
-        } else if let last = lastStamp {
-            parts.append("Stempel " + Self.relative(last.time))
-        } else {
-            parts.append("noch kein Stempel")
-        }
-        return parts.joined(separator: " · ")
+        ProofSummary.text(signs: proofs.signing != nil, timestampsOn: proofs.timestampsOn, isStamping: isStamping,
+                          pending: pendingStampCount, last: lastStamp?.time)
     }
 
     var proofDetail: String {
@@ -206,27 +195,8 @@ extension BookSession {
         return lines.joined(separator: "\n")
     }
 
-    static func relative(_ date: Date) -> String {
-        Calendar.current.isDateInToday(date)
-            ? "heute \(date.formatted(date: .omitted, time: .shortened))"
-            : date.formatted(date: .abbreviated, time: .shortened)
-    }
-
     func signatureText(_ info: SignatureInfo) -> String {
-        let who = signerLabels[info.key] ?? (info.signer.isEmpty || info.signer == "*" ? info.key : info.signer)
-        switch info.state {
-        case .good: return "Signiert – \(who)"
-        case .unknownKey: return "Signiert mit einem Schlüssel, den dieses Buch nicht kennt (\(info.key))"
-        case .expired: return "Signiert – \(who); der Schlüssel ist inzwischen abgelaufen"
-        case .bad: return "Die Signatur passt nicht: Diese Version wurde nach dem Signieren verändert."
-        case .cannotCheck: return "Signiert, aber auf diesem Mac nicht prüfbar (das passende Programm fehlt)"
-        case .unsigned: return "Nicht signiert"
-        }
-    }
-
-    func stampText(_ records: [StampRecord]) -> String {
-        records.map { "\($0.authority): \($0.time.formatted(date: .numeric, time: .standard))" + ($0.fileName.map { " – \($0)" } ?? "") }
-            .joined(separator: "\n")
+        info.state == .cannotCheck ? "Signiert, aber auf diesem Mac nicht prüfbar (das passende Programm fehlt)" : info.text(labels: signerLabels)
     }
 
     // MARK: Proofs
@@ -305,18 +275,7 @@ extension BookSession {
 
     func check(file: URL) async {
         do {
-            let found = try await book.stamps(forFile: file)
-            let name = file.lastPathComponent
-            guard let first = found.first else {
-                proofMessage = "Für „\(name)“ gibt es in diesem Buch keinen Zeitstempel. Schon ein einziges geändertes Zeichen ergibt eine andere Prüfsumme – oder die Datei stammt aus einem Export ohne Zeitstempel."
-                return
-            }
-            let checked = found.filter { $0.verify(anchors: proofs.client.anchors)?.trusted == true }
-            var text = "„\(name)“ ist genau die Datei, die am \(first.time.formatted(date: .long, time: .shortened)) gestempelt wurde"
-            text += first.fileName.map { $0 == name ? "." : " (damals „\($0)“)." } ?? "."
-            text += "\n\n" + stampText(found)
-            if checked.count < found.count { text += "\n\n\(found.count - checked.count) der Stempel ließen sich auf diesem Mac nicht vollständig prüfen." }
-            proofMessage = text
+            proofMessage = try await book.stampBook.check(file: file, anchors: proofs.client.anchors).text
         } catch {
             errorMessage = error.localizedDescription
         }

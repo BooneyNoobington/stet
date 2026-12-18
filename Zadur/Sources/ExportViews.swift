@@ -118,7 +118,7 @@ struct ExportSheet: View {
                 HStack {
                     Label(stampLine, systemImage: "clock.badge.checkmark")
                         .foregroundStyle(.secondary)
-                        .help(fileStamps.isEmpty ? "" : session.stampText(fileStamps))
+                        .help(fileStamps.isEmpty ? "" : fileStamps.text)
                     Spacer()
                     Button("Nachweis speichern …") { session.saveProof(forFile: result.file) }
                         .help("Ein Ordner mit der Datei, ihren Zeitstempeln und einer Anleitung, wie man sie ohne Zadur prüft.")

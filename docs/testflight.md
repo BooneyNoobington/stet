@@ -64,6 +64,7 @@ App Store Connect asks whether the app uses encryption and of what kind. The ans
 
 - **HTTPS** goes through Apple's own encryption (SecureTransport). It is the app's only encryption.
 - **No SSH** since 2026-12-17: libgit2 is built without libssh2 and Mbed TLS, which would have brought encryption with standard algorithms *in addition to* Apple's (scripts/build-libgit2-ios.sh). In App Store Connect's terms, that kind needs the French encryption declaration for the App Store in France; encryption limited to Apple's operating system needs no documents.
+- **Signatures** (since 2026-12-18) are made with Apple's CryptoKit and checked with it and Apple's Security framework. They show who made a version and encrypt nothing.
 - **Nothing proprietary.** libgit2's own SHA-1 and SHA-256 compute object names; they don't encrypt.
 - **What it's for:** protecting the writer's books on the way to the writer's own server.
 

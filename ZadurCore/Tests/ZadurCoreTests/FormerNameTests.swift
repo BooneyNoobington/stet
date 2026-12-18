@@ -19,7 +19,7 @@ final class FormerNameTests: TempDirTestCase {
     func testIdentifiersThatMustNotChange() {
         XCTAssertEqual(Book.legacyTrailerPrefix, "Stet-")
         XCTAssertEqual(Receipt.legacyHeader, "Stet-Beleg 1")
-        XCTAssertEqual(Signing.proofNamespace, "stet-nachweis")
+        XCTAssertEqual(DetachedSignature.namespace, "stet-nachweis")
         XCTAssertTrue(SSHKey.folder.path.hasSuffix("/Application Support/Stet/Keys"))
         XCTAssertEqual(Book.readableExtensions, ["crea", "stet"])
         XCTAssertEqual(Book.fileExtension, "crea")

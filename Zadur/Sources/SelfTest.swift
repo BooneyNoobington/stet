@@ -1167,7 +1167,7 @@ enum SelfTest {
                 let sums = runTool("/usr/bin/shasum", ["-a", "256", "-c", "../Beleg.txt"], in: proof.appendingPathComponent("Buch"))
                 check(sums.status == 0, "proofFilesMatchReceipt")
                 let stampFile = (try? fm.contentsOfDirectory(atPath: proof.path))?.first { $0.hasPrefix("Zeitstempel – ") && $0.hasSuffix(".tsr") }
-                let certificates = stampFile.map { "Zertifikate – " + $0.dropFirst("Zeitstempel – ".count).dropLast(4) + ".pem" }
+                let certificates = stampFile.map { "Zertifikate-" + $0.dropFirst("Zeitstempel – ".count).dropLast(4).replacingOccurrences(of: " ", with: "-") + ".pem" }
                 let verify = runTool("/usr/bin/openssl", ["ts", "-verify", "-data", "Beleg.txt", "-in", stampFile ?? "-",
                                                           "-CAfile", localTSA.caPEM.path, "-untrusted", certificates ?? "-"], in: proof)
                 check(verify.output.contains("Verification: OK"), "proofStampVerifies")

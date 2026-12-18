@@ -168,10 +168,7 @@ public enum Signing {
         }
     }
 
-    static func fingerprint(ofPublicKey key: String) -> String? {
-        let result = try? Tools.run(Tools.sshKeygen, ["-l", "-f", "-"], input: Data((key + "\n").utf8))
-        return result?.text.split(separator: " ").first { $0.hasPrefix("SHA256:") }.map(String.init)
-    }
+    static func fingerprint(ofPublicKey key: String) -> String? { SSHPublicKey(line: key)?.fingerprint }
 
     public struct Certificate: Equatable {
         public let id: String
@@ -379,24 +376,13 @@ public enum Signing {
             environment: setup.environment, allowedStatus: Set(0...255), retryUnsigned: false
         )
         guard output.status == 0 else { throw ProbeError.failed(explain(output.stderr)) }
-        let allowed = folder.appendingPathComponent("allowed_signers")
-        try Data((setup.sshPublicKey.map { "* \($0)\n" } ?? "").utf8).write(to: allowed)
-        let info = await git.signatures(of: ["HEAD"], allowedSigners: allowed)["HEAD"] ?? SignatureInfo(state: .unsigned, key: "", signer: "")
+        let key = setup.sshPublicKey.flatMap { SSHPublicKey(line: $0) }
+        let info = await git.signatures(of: ["HEAD"], knownKeys: key.map { [$0] } ?? [])["HEAD"] ?? .unsigned
         guard info.isSigned else { throw ProbeError.failed("Die Version wurde nicht signiert.") }
         return info
     }
 
     // MARK: Signing a file (for proofs)
-
-    public struct DetachedSignature {
-        /// Files to put next to the signed file: the signature, the public key (if it has one).
-        public let files: [(name: String, data: Data)]
-        /// How to check it, for the proof's read-me (German, for people without Zadur).
-        public let instructions: String
-    }
-
-    /// Part of every signed proof, also of those from when Zadur was called Stet: never change it.
-    static let proofNamespace = "stet-nachweis"
 
     /// Signs `file` with `setup`; the signature file name is `file`'s name plus an extension.
     public static func signDetached(_ file: URL, with setup: SigningSetup) async throws -> DetachedSignature {
@@ -404,13 +390,13 @@ public enum Signing {
         let input = try Data(contentsOf: file)
         switch setup.method {
         case .zadurKey, .sshAgent:
-            guard let publicKey = setup.sshPublicKey else { throw ProbeError.failed("Der öffentliche Schlüssel fehlt.") }
+            guard let publicKey = setup.sshPublicKey, let key = SSHPublicKey(line: publicKey) else { throw ProbeError.failed("Der öffentliche Schlüssel fehlt.") }
             let temp = FileManager.default.temporaryDirectory.appendingPathComponent("zadur-sign-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: temp) }
             let copy = temp.appendingPathComponent(name)
             try input.write(to: copy)
-            var arguments = ["-Y", "sign", "-n", proofNamespace]
+            var arguments = ["-Y", "sign", "-n", DetachedSignature.namespace]
             if case .zadurKey(let path) = setup.method {
                 arguments += ["-f", path]
             } else {
@@ -422,15 +408,7 @@ public enum Signing {
             guard result.status == 0, let signature = FileManager.default.contents(atPath: copy.path + ".sig") else {
                 throw ProbeError.failed(explain(result.errors))
             }
-            let keyFile = "Schlüssel.pub", allowedFile = "Schlüssel.allowed_signers"
-            return DetachedSignature(
-                files: [(name + ".sig", signature), (keyFile, Data((publicKey + "\n").utf8)), (allowedFile, Data("autor \(publicKey)\n".utf8))],
-                instructions: """
-                Die Signatur (SSH-Schlüssel \(setup.fingerprint)):
-                     ssh-keygen -Y verify -f "\(allowedFile)" -I autor -n \(proofNamespace) -s "\(name).sig" < "\(name)"
-                   Es muss „Good "\(proofNamespace)" signature for autor“ erscheinen.
-                """
-            )
+            return DetachedSignature(sshSignature: signature, of: name, by: key)
         case .smime(let program, let id):
             let result = try await Tools.runAsync(URL(fileURLWithPath: program), ["--detach-sign", "--armor", "-u", id], input: input)
             let pem = result.text
@@ -497,37 +475,12 @@ public struct SigningDiscovery: Equatable {
     }
 }
 
-// MARK: - Checking signatures
+// MARK: - Checking signatures (what is known of one is ZadurKit's `SignatureInfo`)
 
-public struct SignatureInfo: Equatable {
-    public enum State: String {
-        /// Valid, by a known key.
-        case good
-        /// Valid, but by a key this book doesn't know (or, for OpenPGP, one without trust).
-        case unknownKey
-        /// Valid, but the key or certificate has expired or was revoked since.
-        case expired
-        /// Doesn't match: the version was changed after signing.
-        case bad
-        /// The tool or key needed to check it is missing on this Mac.
-        case cannotCheck
-        case unsigned
-    }
-
-    public let state: State
-    /// SSH fingerprint, certificate or key ID.
-    public let key: String
-    public let signer: String
-    public var isSigned: Bool { state != .unsigned }
-
-    public init(state: State, key: String, signer: String) {
-        self.state = state
-        self.key = key
-        self.signer = signer
-    }
-
-    static func state(_ code: String) -> State {
-        switch code {
+extension SignatureInfo.State {
+    /// git's `%G?`.
+    init(code: String) {
+        self = switch code {
         case "G": .good
         case "U": .unknownKey
         case "X", "Y", "R": .expired
@@ -547,9 +500,13 @@ extension Git {
         return args
     }
 
-    /// Signature state of each revision, checked against the SSH keys in `allowedSigners`.
-    func signatures(of revisions: [String], allowedSigners: URL) async -> [String: SignatureInfo] {
+    /// Signature state of each revision, checked by git itself: SSH keys against `knownKeys`,
+    /// certificates and OpenPGP keys by their own programs.
+    public func signatures(of revisions: [String], knownKeys: [SSHPublicKey]) async -> [String: SignatureInfo] {
         guard !revisions.isEmpty else { return [:] }
+        let allowedSigners = FileManager.default.temporaryDirectory.appendingPathComponent("zadur-signers-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: allowedSigners) }
+        try? Data(knownKeys.map { "* \($0.key)\n" }.joined().utf8).write(to: allowedSigners)
         var result: [String: SignatureInfo] = [:]
         for chunk in stride(from: 0, to: revisions.count, by: 200).map({ Array(revisions[$0..<min($0 + 200, revisions.count)]) }) {
             let args = Self.verificationArguments(allowedSigners: allowedSigners)
@@ -559,7 +516,7 @@ extension Git {
             for (revision, record) in zip(chunk, records) {
                 let fields = record.trimmingCharacters(in: .newlines).split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
                 guard let code = fields.first else { continue }
-                result[revision] = SignatureInfo(state: SignatureInfo.state(code), key: fields.count > 1 ? fields[1] : "", signer: fields.count > 2 ? fields[2] : "")
+                result[revision] = SignatureInfo(state: .init(code: code), key: fields.count > 1 ? fields[1] : "", signer: fields.count > 2 ? fields[2] : "")
             }
         }
         return result
@@ -567,55 +524,23 @@ extension Git {
 }
 
 extension Book {
-    public static let signersFolder = "signers"
+    public static let signersFolder = BookSigners.folder
+    public typealias Signer = BookSigners.Signer
 
-    public struct Signer: Equatable {
-        public let fingerprint: String
-        public let publicKey: String
-        /// The key's comment, e.g. "Zadur – Signatur – MacBook-Air".
-        public let label: String
-    }
-
-    /// SSH keys that sign this book, one file per key in `signers/` (so two Macs adding theirs
-    /// never conflict). They let every Mac recognise the others' signatures.
-    public func signers() -> [Signer] {
-        let folder = url.appendingPathComponent(Self.signersFolder)
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        return files.filter { $0.hasSuffix(".pub") }.sorted().compactMap { file in
-            guard let line = try? String(contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
-                .split(separator: "\n").first.map(String.init)
-            else { return nil }
-            let parts = line.split(separator: " ", maxSplits: 2).map(String.init)
-            guard parts.count >= 2 else { return nil }
-            let key = parts[0] + " " + parts[1]
-            return Signer(fingerprint: Signing.fingerprint(ofPublicKey: key) ?? "", publicKey: key, label: parts.count > 2 ? parts[2] : "")
-        }
-    }
+    /// SSH keys that sign this book (`BookSigners`).
+    public func signers() -> [Signer] { BookSigners(inBook: url).all() }
 
     /// Adds this Mac's SSH signing key to `signers/` if it isn't there yet. Returns true if added.
     @discardableResult
     public func registerSigner(_ setup: SigningSetup, label: String? = nil) throws -> Bool {
-        guard let line = setup.sshPublicKey else { return false }
-        let parts = line.split(separator: " ", maxSplits: 2).map(String.init)
-        guard parts.count >= 2 else { return false }
-        let key = parts[0] + " " + parts[1]
-        if signers().contains(where: { $0.publicKey == key }) { return false }
-        let folder = url.appendingPathComponent(Self.signersFolder)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = setup.fingerprint.replacingOccurrences(of: "SHA256:", with: "")
-            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
-        let comment = label ?? (parts.count > 2 ? parts[2] : setup.label)
-        try Data("\(key) \(comment)\n".utf8).write(to: folder.appendingPathComponent("\(name.prefix(24)).pub"))
-        return true
+        guard let key = setup.sshPublicKey.flatMap({ SSHPublicKey(line: $0) }) else { return false }
+        return try BookSigners(inBook: url).add(key, label: label ?? (key.comment.isEmpty ? setup.label : key.comment))
     }
 
     /// Signature state of versions (commits or tags).
     public func signatures(of revisions: [String]) async -> [String: SignatureInfo] {
-        let allowed = FileManager.default.temporaryDirectory.appendingPathComponent("zadur-signers-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: allowed) }
-        var keys = signers().map(\.publicKey)
-        if let own = Signing.current?.sshPublicKey { keys.append(own) }
-        try? Data(keys.map { "* \($0)\n" }.joined().utf8).write(to: allowed)
-        return await git.signatures(of: revisions, allowedSigners: allowed)
+        var keys = signers().map(\.key)
+        if let own = Signing.current?.sshPublicKey.flatMap({ SSHPublicKey(line: $0) }) { keys.append(own) }
+        return await git.signatures(of: revisions, knownKeys: keys)
     }
 }

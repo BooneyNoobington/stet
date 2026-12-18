@@ -22,15 +22,13 @@ Nein. Tippe auf „Neues Buch …“ und schreib los. Jede Version, die du mit �
 In der App „Dateien“ unter „Auf meinem iPhone › Zadur“, auf dem iPad unter „Auf meinem iPad › Zadur“. Das Backup deines Geräts sichert sie mit. Ein Buch ohne Server gibt es nur auf diesem Gerät. Löschst du Zadur, ist es weg.
 
 **Wie verbinde ich einen Server?**
-Lege auf dem Server ein leeres Repository an, ohne README. Bei Gitea geht das über „Neues Repository“. Tippe dann in Zadur bei deinem Buch auf „Mit Server verbinden“ und gib die Adresse des Repositorys ein.
-- Bei einer Adresse mit `https://` meldest du dich mit deinem Benutzernamen und einem Zugangs-Token an. Das Token legst du in Gitea unter Einstellungen › Anwendungen an.
-- Bei einer SSH-Adresse kopierst du unter „SSH-Schlüssel dieses Geräts“ den Schlüssel. Hinterlege ihn in Gitea unter Einstellungen › SSH-/GPG-Schlüssel.
+Lege auf dem Server ein leeres Repository an, ohne README. Bei Gitea geht das über „Neues Repository“. Tippe dann in Zadur bei deinem Buch auf „Mit Server verbinden“ und gib die Adresse des Repositorys ein, die mit `https://` beginnt. Du meldest dich mit deinem Benutzernamen und einem Zugangs-Token an. Das Token legst du in Gitea unter Einstellungen › Anwendungen an.
 
 **Der Text ist mir zu klein.**
 Zadur richtet sich nach der Textgröße deines Geräts (Einstellungen › Anzeige & Helligkeit › Textgröße). Größer oder kleiner stellst du ihn in Zadur unter „Textgröße im Buch“ ein, beim Schreiben auch über den Titel der Szene.
 
-**„Anderer Schlüssel beim Server“: was heißt das?**
-Der Server meldet sich anders als bisher. Das ist in Ordnung, wenn er neu eingerichtet wurde. Frag im Zweifel die Person, die den Server betreut, bevor du „Neuen Schlüssel annehmen“ tippst.
+**Wie zeige ich, dass ein Text von mir ist und wann es ihn gab?**
+Schalte in den Einstellungen unter „Signatur & Zeitstempel“ beides ein. Zadur unterschreibt dann jede Version. Täglich bei der ersten gesicherten Version und bei jedem Meilenstein holt es außerdem einen Zeitstempel von unabhängigen Diensten. Unter „Verlauf“ tippst du im Abschnitt „Versionen des Buchs“ auf eine Version und dann auf „Nachweis sichern …“. Den Ordner kann jeder ohne Zadur prüfen. Wie das geht, steht in der Datei „LIESMICH.txt“.
 
 **Ich habe auf zwei Geräten dieselbe Stelle geändert.**
 Beim „Abgleichen“ zeigt dir Zadur beide Fassungen und fragt, welche bleiben soll. Du kannst auch beide behalten oder die Stelle neu formulieren. Mit „Später“ entscheidest du es ein andermal. Bis dahin ändert sich nichts.

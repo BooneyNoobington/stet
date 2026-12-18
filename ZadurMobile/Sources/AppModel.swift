@@ -152,6 +152,20 @@ final class AppModel {
     var milestones: [Milestone] = []
     var versionSheet: VersionSheet?
 
+    // Signatures and timestamps (AppModel+Proofs.swift).
+    let proofs = ProofSettings()
+    /// What's known of the signatures on the versions shown, by commit.
+    var signatures: [String: SignatureInfo] = [:]
+    var stamps: [String: [StampRecord]] = [:]
+    /// The names of the keys this book knows, by fingerprint.
+    var signerLabels: [String: String] = [:]
+    var pendingStamps = 0
+    var isStamping = false
+    /// Why the last stamps didn't come.
+    var stampProblem: String?
+    /// Why the last version wasn't signed although it should have been.
+    @ObservationIgnored var signingProblem: String?
+
     private(set) var bookTitle: String?
     /// False while the open book is only on this device.
     private(set) var hasServer = false
@@ -249,6 +263,7 @@ final class AppModel {
         try? FileManager.default.createDirectory(at: Self.booksFolder, withIntermediateDirectories: true)
         Self.removeSSHLeftovers()
         refreshLocalBooks()
+        DeviceSigning.onFailure = { [weak self] reason in Task { @MainActor in self?.signingProblem = reason } }
     }
 
     /// Zadur mobile once synced over SSH, with a key made on the device; it no longer does
@@ -475,6 +490,7 @@ final class AppModel {
             }
             // The server's experiments, as the next sync would bring them in.
             let versions = book.versions()
+            try? await book.fetchNotes(credentials: credentials)
             _ = try? await versions.integrateExperiments(remote: GitRepository.remoteName, current: await versions.currentBranch()) {}
             keep(login, for: address)
             refreshLocalBooks()
@@ -492,6 +508,7 @@ final class AppModel {
             refreshLocalBooks()
             try await show(book)
             selectedSceneID = book.manifest.sceneIDs.first
+            versionSaved()
         }
     }
 
@@ -599,6 +616,11 @@ final class AppModel {
         branch = "main"
         mainBranch = "main"
         branchName = BookVersions.mainVersionName
+        signatures = [:]
+        stamps = [:]
+        signerLabels = [:]
+        pendingStamps = 0
+        stampProblem = nil
         book = nil
         bookTitle = nil
         hasServer = false
@@ -616,7 +638,8 @@ final class AppModel {
         }
         self.book = book
         bookTitle = book.title
-        if snapshotTimer == nil { startSnapshots() }
+        let opened = snapshotTimer == nil
+        if opened { startSnapshots() }
         loadWiki()
         markedOwnBook = CriticMarkup.OwnBookMark.isSet(in: book.url)
         pushCommentAuthor()
@@ -629,6 +652,7 @@ final class AppModel {
         revision += 1
         if let id = selectedSceneID, !book.manifest.sceneIDs.contains(id) { selectedSceneID = nil }
         await refreshVersions()
+        Task { await loadProofInfo(opened: opened) }
         record("\(book.title): \(total) Wörter, \(rows.count) Kapitel")
     }
 
@@ -991,6 +1015,7 @@ final class AppModel {
         do {
             let scene = try book.readScene(id)
             let versions = try await MobileBook.history(ofScene: id, in: url)
+            await loadSignatures(for: versions.filter { !$0.isSnapshot }.map(\.commit.hash))
             sceneHistory = SceneHistory(sceneID: id, title: scene.displayTitle, current: scene.body, versions: versions)
         } catch {
             sceneHistory = nil
@@ -1352,6 +1377,7 @@ final class AppModel {
             if result != nil { activeMinutes.removeAll() }
             status = result.map { "Gesichert: \($0.subject)" } ?? "Nichts Neues zu sichern."
             try await show(book)
+            if result != nil { versionSaved() }
         }
     }
 
@@ -1396,6 +1422,7 @@ final class AppModel {
                 isProblem = true
             }
             try await show(book)
+            if case .merged = result.integration { versionSaved() } else if result.saved != nil { versionSaved() }
         }
     }
 
@@ -1454,6 +1481,7 @@ final class AppModel {
             try await show(book)
             guard case .server = open.merge.source else {
                 if case .experiment(_, let name) = open.merge.source { status = "Experiment „\(name)“ übernommen." }
+                versionSaved()
                 return
             }
             do {
@@ -1462,6 +1490,7 @@ final class AppModel {
                 throw NotSent(reason: error)
             }
             status = Self.mergedStatus
+            versionSaved()
         }
     }
 

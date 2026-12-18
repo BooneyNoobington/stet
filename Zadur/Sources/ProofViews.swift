@@ -331,36 +331,18 @@ struct ProofBadges: View {
     var body: some View {
         HStack(spacing: 4) {
             if let info = session.signatures[commit], info.isSigned {
-                Image(systemName: symbol(info.state))
-                    .foregroundStyle(color(info.state))
+                Image(systemName: info.state.symbol)
+                    .foregroundStyle(info.state.color)
                     .help(session.signatureText(info))
             }
             let stamps = session.stamps[commit] ?? []
             if !stamps.isEmpty {
                 Image(systemName: "clock.badge.checkmark")
                     .foregroundStyle(.secondary)
-                    .help("Zeitstempel\n" + session.stampText(stamps))
+                    .help("Zeitstempel\n" + stamps.text)
             }
         }
         .font(.caption)
-    }
-
-    private func symbol(_ state: SignatureInfo.State) -> String {
-        switch state {
-        case .good, .unknownKey: "checkmark.seal"
-        case .expired: "checkmark.seal.fill"
-        case .bad: "xmark.seal.fill"
-        case .cannotCheck, .unsigned: "questionmark.diamond"
-        }
-    }
-
-    private func color(_ state: SignatureInfo.State) -> Color {
-        switch state {
-        case .good: .green
-        case .unknownKey, .cannotCheck, .unsigned: .secondary
-        case .expired: .orange
-        case .bad: .red
-        }
     }
 }
 

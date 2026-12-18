@@ -8,10 +8,12 @@ import ZadurCore
 // BookMaker log <dir> [n]                the last versions as the Mac sees them (subject, trailers)
 // BookMaker edit <dir> <text> [n]        appends <text> to scene n (default: the first), saves a version, pushes
 // BookMaker merges <dir> [n]             books two sides went on writing, and the Mac's merge of them (n random ones)
+// BookMaker signed <dir>                 a book signed and stamped here, for Zadur mobile to check and go on with
+// BookMaker check-signed <dir>           what the Mac's tools say about it afterwards
 
 let arguments = CommandLine.arguments.dropFirst().map { $0 }
 guard arguments.count >= 2 else {
-    print("BookMaker sample|large|log|edit|merges <dir> …")
+    print("BookMaker sample|large|log|edit|merges|signed|check-signed <dir> …")
     exit(2)
 }
 let url = URL(fileURLWithPath: arguments[1])
@@ -147,6 +149,12 @@ case "edit":
     let saved = try await book.saveVersion(activeMinutes: 3)
     try await book.git.run(["push", "--quiet", "origin", "HEAD"])
     print("\(saved?.commit.prefix(7) ?? "-") \(saved?.subject ?? "nichts")")
+case "signed":
+    try await makeSignedBook(in: url)
+
+case "check-signed":
+    try await checkSignedBook(in: url)
+
 case "merges":
     try await MergeCaseMaker(folder: url).makeAll(random: arguments.count > 2 ? Int(arguments[2])! : 50)
 default:

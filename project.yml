@@ -207,6 +207,8 @@ targets:
       - path: Zadur/Sources/WritingStatsView.swift
       - path: Zadur/Sources/StoryTimelineView.swift
         group: ZadurMobile/Shared
+      - path: Zadur/Sources/SignatureSeal.swift
+        group: ZadurMobile/Shared
       # From the icon kit: the plain z (ZadurPlain). The Mac has the z with the period (AppIcon),
       # a small sign that the two apps aren't quite the same.
       - path: Zadur-Icon-Kit/ZadurIcons.xcassets
@@ -234,6 +236,8 @@ targets:
         PRODUCT_NAME: ZadurMobile
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
+        # What can't be generated (the timestamp services' http addresses); Xcode joins the two.
+        INFOPLIST_FILE: ZadurMobile/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: Zadur
         ASSETCATALOG_COMPILER_APPICON_NAME: ZadurPlain
         INFOPLIST_KEY_UILaunchScreen_Generation: YES

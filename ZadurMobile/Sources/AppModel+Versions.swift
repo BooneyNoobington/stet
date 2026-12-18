@@ -145,6 +145,7 @@ extension AppModel {
                 _ = try await background { try book.finish(merge, MergeDecisions(), author: author) }
                 try await show(book)
                 status = "Experiment „\(experiment.name)“ übernommen."
+                versionSaved()
             } else {
                 try await show(book)
                 openMerge = OpenMerge(merge: merge, decisions: MergeNotes(book: book.url).decisions(for: merge) ?? MergeDecisions())
@@ -171,6 +172,7 @@ extension AppModel {
             }
             try await show(book)
             status = saved.map { "Gesichert: \($0.subject)" } ?? "Die Hauptfassung hatte diese Szenen schon so."
+            if saved != nil { versionSaved() }
         }
     }
 
@@ -184,6 +186,7 @@ extension AppModel {
             let milestone = try await book.versions(author: author).setMilestone(name: name, note: note, fallbackName: fallback, save: saving(book))
             try await show(book)
             status = "Meilenstein „\(milestone?.name ?? name)“ gesetzt." + (hasServer ? " „Abgleichen“ sendet ihn." : "")
+            if milestone != nil { milestoneSet() }
         }
     }
 }

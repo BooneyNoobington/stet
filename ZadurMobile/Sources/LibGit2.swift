@@ -435,9 +435,9 @@ final class GitRepository {
         return treeID
     }
 
-    /// A commit that no branch points to; `setReference` names it.
+    /// A commit that no branch points to, unsigned; `setReference` names it.
     func commit(tree: git_oid, parents: [git_oid], message: String, author: Author) throws -> git_oid {
-        try commit(tree: tree, parents: parents, message: message, author: author, onto: nil)
+        try commit(tree: tree, parents: parents, message: message, author: author, signed: false)
     }
 
     /// Points `name` at `commit`, wherever it pointed before (`git update-ref`).
@@ -464,11 +464,33 @@ final class GitRepository {
         try LibGit2.check(git_index_write(index), "add")
         var treeID = git_oid()
         try LibGit2.check(git_index_write_tree(&treeID, index), "write-tree")
-        return try commit(tree: treeID, parents: resolve("HEAD").map { [$0] } ?? [], message: message, author: author, onto: "HEAD").hex
+        let parent = resolve("HEAD")
+        let commit = try commit(tree: treeID, parents: parent.map { [$0] } ?? [], message: message, author: author, signed: true)
+        let subject = message.components(separatedBy: "\n").first ?? ""
+        try moveHead(from: parent, to: commit, log: (parent == nil ? "commit (initial): " : "commit: ") + subject)
+        return commit.hex
     }
 
-    /// Makes a commit; `reference` (if given) then points to it.
-    private func commit(tree treeID: git_oid, parents parentIDs: [git_oid], message: String, author: Author, onto reference: String?) throws -> git_oid {
+    /// Points the current branch at a new commit, as `git commit` does: also before the first
+    /// version, when the branch isn't there yet, and only if it's still where it was.
+    private func moveHead(from old: git_oid?, to new: git_oid, log: String) throws {
+        var head: OpaquePointer?
+        try LibGit2.check(git_reference_lookup(&head, pointer, "HEAD"), "commit")
+        defer { git_reference_free(head) }
+        let name = git_reference_symbolic_target(head).map { String(cString: $0) } ?? "HEAD"
+        var new = new
+        var moved: OpaquePointer?
+        if var old {
+            try LibGit2.check(git_reference_create_matching(&moved, pointer, name, &new, 1, &old, log), "commit")
+        } else {
+            try LibGit2.check(git_reference_create(&moved, pointer, name, &new, 0, log), "commit")
+        }
+        git_reference_free(moved)
+    }
+
+    /// Makes a commit that no reference points to yet. `signed`: with this device's key, if the
+    /// writer signs their versions (`DeviceSigning`).
+    private func commit(tree treeID: git_oid, parents parentIDs: [git_oid], message: String, author: Author, signed: Bool) throws -> git_oid {
         var treeID = treeID
         var tree: OpaquePointer?
         try LibGit2.check(git_tree_lookup(&tree, pointer, &treeID), "commit")
@@ -485,13 +507,25 @@ final class GitRepository {
         defer { git_signature_free(signature) }
         var commitID = git_oid()
         // No encoding header: UTF-8 is git's default, and the Mac's commits don't carry one either.
-        try LibGit2.check(git_commit_create(&commitID, pointer, reference, signature, signature, nil, message, tree, parents.count, &parents), "commit")
+        if signed, DeviceSigning.current != nil {
+            var buffer = git_buf()
+            defer { git_buf_dispose(&buffer) }
+            try LibGit2.check(git_commit_create_buffer(&buffer, pointer, signature, signature, nil, message, tree, parents.count, &parents), "commit")
+            let content = Data(bytes: buffer.ptr, count: buffer.size)
+            if let own = DeviceSigning.signature(for: content) {
+                let text = String(decoding: content, as: UTF8.self)
+                try LibGit2.check(git_commit_create_with_signature(&commitID, pointer, text, own.trimmingCharacters(in: .newlines), nil), "commit")
+                return commitID
+            }
+        }
+        try LibGit2.check(git_commit_create(&commitID, pointer, nil, signature, signature, nil, message, tree, parents.count, &parents), "commit")
         return commitID
     }
 
     // MARK: Server
 
-    /// Fetches the server's branches into `refs/remotes/origin/*` and its milestones, and
+    /// Fetches the server's branches into `refs/remotes/origin/*`, its milestones, and its notes
+    /// into `refs/notes/origin/*` (`BookVersions.mergeNotes` brings them into this device's), and
     /// returns the refs the server has (`refs/heads/…`, `refs/tags/…`). Copies of branches the
     /// server no longer has go; tags stay (pruning by the tags refspec would take milestones set
     /// here and not sent yet, which is why the Mac fetches them apart).
@@ -505,7 +539,8 @@ final class GitRepository {
         context.address = git_remote_url(remote).map { String(cString: $0) }
         context.install(&options.callbacks)
         options.prune = GIT_FETCH_NO_PRUNE
-        let code = withStrArray(["+refs/heads/*:refs/remotes/\(Self.remoteName)/*", "refs/tags/*:refs/tags/*"]) {
+        let code = withStrArray(["+refs/heads/*:refs/remotes/\(Self.remoteName)/*", "refs/tags/*:refs/tags/*",
+                                 "+refs/notes/*:refs/notes/\(Self.remoteName)/*"]) {
             git_remote_fetch(remote, $0, &options, "fetch")
         }
         try context.check(code, "fetch")
@@ -722,7 +757,8 @@ final class GitRepository {
         return tags.sorted { ($0.date, $1.name) > ($1.date, $0.name) }
     }
 
-    /// An annotated tag on `revision`'s commit, by `author`. The message is tidied as `git tag`
+    /// An annotated tag on `revision`'s commit, by `author`, signed if the writer signs their
+    /// versions: as git does it, with the signature after the message. The message is tidied as `git tag`
     /// tidies it (no trailing spaces, no lines starting with #).
     func createTag(_ name: String, at revision: String, message: String, author: Author) throws {
         guard var id = find("\(revision)^{commit}") else { throw LibGit2Error(code: -1, operation: "tag", message: "„\(revision)“ gibt es nicht") }
@@ -737,7 +773,96 @@ final class GitRepository {
         try LibGit2.check(git_signature_now(&signature, author.name, author.email), "tag")
         defer { git_signature_free(signature) }
         var tagID = git_oid()
+        if DeviceSigning.current != nil, let by = signature?.pointee {
+            // Names as libgit2 has tidied them; nothing in a tag's name or an ID can break a line.
+            let minutes = Int(abs(by.when.offset))
+            let zone = String(format: "%@%02d%02d", by.when.offset < 0 ? "-" : "+", minutes / 60, minutes % 60)
+            let content = """
+            object \(id.hex)
+            type commit
+            tag \(name)
+            tagger \(String(cString: by.name)) <\(String(cString: by.email))> \(by.when.time) \(zone)
+
+            \(tidy)
+            """
+            if let own = DeviceSigning.signature(for: Data(content.utf8)) {
+                try LibGit2.check(git_tag_create_from_buffer(&tagID, pointer, content + own, 0), "tag")
+                return
+            }
+        }
         try LibGit2.check(git_tag_create(&tagID, pointer, name, target, signature, tidy, 0), "tag")
+    }
+
+    // MARK: Signatures and notes
+
+    /// A version's signature as text, what it's for, and when the version was made; nil if it
+    /// isn't signed.
+    func signature(of commit: git_oid) -> (signature: String, payload: Data, date: Date)? {
+        var id = commit
+        var signature = git_buf(), payload = git_buf()
+        defer {
+            git_buf_dispose(&signature)
+            git_buf_dispose(&payload)
+        }
+        guard git_commit_extract_signature(&signature, &payload, pointer, &id, nil) == 0, let text = signature.ptr, let content = payload.ptr else { return nil }
+        var object: OpaquePointer?
+        guard git_commit_lookup(&object, pointer, &id) == 0 else { return nil }
+        defer { git_commit_free(object) }
+        return (String(cString: text), Data(bytes: content, count: payload.size), Date(timeIntervalSince1970: TimeInterval(git_commit_time(object))))
+    }
+
+    /// The notes under `ref`, by the commit they're on.
+    func notes(in ref: String) throws -> [String: String] {
+        var iterator: OpaquePointer?
+        let code = git_note_iterator_new(&iterator, pointer, ref)
+        if code == GIT_ENOTFOUND.rawValue { return [:] }
+        try LibGit2.check(code, "notes")
+        defer { git_note_iterator_free(iterator) }
+        var notes: [String: String] = [:]
+        var note = git_oid(), commit = git_oid()
+        while git_note_next(&note, &commit, iterator) == 0 {
+            if let data = blob(note) { notes[commit.hex] = String(decoding: data, as: UTF8.self) }
+        }
+        return notes
+    }
+
+    /// Replaces the note on `commit` under `ref`.
+    func setNote(_ text: String, on commit: git_oid, in ref: String, author: Author) throws {
+        var commit = commit, id = git_oid()
+        var signature: UnsafeMutablePointer<git_signature>?
+        try LibGit2.check(git_signature_now(&signature, author.name, author.email), "notes")
+        defer { git_signature_free(signature) }
+        try LibGit2.check(git_note_create(&id, pointer, ref, signature, signature, &commit, text, 1), "notes")
+    }
+
+    /// Brings `other`'s notes into `ref`, as `git notes merge --strategy=cat_sort_uniq`: where
+    /// both have a note on a commit, the lines of both, sorted, each once.
+    func mergeNotes(_ other: String, into ref: String, author: Author) throws {
+        guard let ours = resolve(ref), let theirs = resolve(other) else { return }
+        if isAncestor(theirs, of: ours) { return }
+        if isAncestor(ours, of: theirs) { return try setReference(ref, to: theirs) }
+        let mine = try notes(in: ref)
+        var signature: UnsafeMutablePointer<git_signature>?
+        try LibGit2.check(git_signature_now(&signature, author.name, author.email), "notes")
+        defer { git_signature_free(signature) }
+        // The notes one by one onto ours, on commits that nothing points to; what they end up
+        // as is then the merge of both.
+        var tip = ours
+        for (commit, text) in try notes(in: other) where mine[commit] != text {
+            let lines = Set(((mine[commit] ?? "") + "\n" + text).split(separator: "\n").map { Array($0.utf8) })
+            let both = mine[commit] == nil ? text : lines.sorted { $0.lexicographicallyPrecedes($1) }
+                .map { String(decoding: $0, as: UTF8.self) + "\n" }.joined()
+            if both == mine[commit] { continue }
+            var id = git_oid(), note = git_oid(), next = git_oid()
+            try LibGit2.check(git_oid_fromstr(&id, commit), "notes")
+            var parent: OpaquePointer?
+            try LibGit2.check(git_commit_lookup(&parent, pointer, &tip), "notes")
+            defer { git_commit_free(parent) }
+            try LibGit2.check(git_note_commit_create(&next, &note, pointer, parent, signature, signature, &id, both, 1), "notes")
+            tip = next
+        }
+        guard let tree = find("\(tip.hex)^{tree}") else { return }
+        try setReference(ref, to: commit(tree: tree, parents: [ours, theirs], message: "notes: Merged remote-tracking notes", author: author))
     }
 
     func mergeBase(_ a: git_oid, _ b: git_oid) -> git_oid? {
@@ -793,7 +918,7 @@ final class GitRepository {
     func commitMerge(_ files: MergedFiles, of ours: git_oid, and theirs: git_oid, message: String, author: Author) throws -> String {
         var treeID = git_oid()
         try LibGit2.check(git_index_write_tree_to(&treeID, files.index, pointer), "merge")
-        let commit = try self.commit(tree: treeID, parents: [ours, theirs], message: message, author: author, onto: nil)
+        let commit = try self.commit(tree: treeID, parents: [ours, theirs], message: message, author: author, signed: true)
         try moveForward(to: commit, note: "Zadur: " + (message.components(separatedBy: "\n").first ?? "zusammengeführt"))
         return commit.hex
     }

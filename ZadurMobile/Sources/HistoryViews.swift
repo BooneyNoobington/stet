@@ -27,11 +27,18 @@ struct VersionsSheet: View {
                 }
                 Section("Versionen des Buchs") {
                     ForEach(model.versions) { version in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(version.subject)
-                            Text("\(version.author) · \(version.date.formatted(date: .abbreviated, time: .shortened)) · \(String(version.hash.prefix(7)))")
-                                .font(.caption).foregroundStyle(.secondary)
-                            if let milestone = model.milestone(at: version.hash) { MilestoneLabel(milestone: milestone) }
+                        NavigationLink {
+                            VersionProofView(version: version)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(version.subject)
+                                HStack {
+                                    Text("\(version.author) · \(version.date.formatted(date: .abbreviated, time: .shortened)) · \(version.shortHash)")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    ProofBadges(commit: version.hash)
+                                }
+                                if let milestone = model.milestone(at: version.hash) { MilestoneLabel(milestone: milestone) }
+                            }
                         }
                     }
                 }
@@ -54,6 +61,7 @@ private struct SceneVersionRow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(version.commit.date.formatted(date: .abbreviated, time: .shortened))
                     .font(.callout.weight(.medium))
+                if !version.isSnapshot { ProofBadges(commit: version.commit.hash) }
                 Spacer()
                 Text(words(TextStats.words(in: version.text)))
                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)

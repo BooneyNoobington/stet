@@ -219,6 +219,12 @@ struct SettingsSheet: View {
                     Text("Mit den Wörterbüchern von iOS, in der Sprache des Buchs. Namen aus dem Wiki gelten als richtig, ebenso Wörter, die du für ein Buch erlaubst. Die reisen mit dem Buch und gelten auch auf dem Mac.")
                 }
 
+                Section {
+                    NavigationLink("Signatur & Zeitstempel") { ProofSettingsView() }
+                } footer: {
+                    Text("Zeigt, dass dein Text von dir stammt und wann es ihn gab.")
+                }
+
                 TextSizeSection()
 
                 AboutSection()

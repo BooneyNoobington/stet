@@ -1,7 +1,8 @@
 import Foundation
 
-/// Just enough ASN.1 DER for RFC 3161 timestamp requests and responses. Reading also accepts
-/// BER's indefinite lengths, which some timestamp services use for their CMS envelopes.
+/// Just enough ASN.1 DER for timestamps (RFC 3161), the signatures on them and on versions
+/// (CMS), and certificates. Reading also accepts BER's indefinite lengths, which some timestamp
+/// services use for their CMS envelopes.
 enum DER {
     struct Node {
         let tag: UInt8
