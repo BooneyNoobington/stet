@@ -92,6 +92,40 @@ extension ExportTests {
         XCTAssertEqual(book.totalWords(), 0)
     }
 
+    /// A dedication rewritten in an experiment and adopted on its own stays the dedication, and a
+    /// page only the experiment has comes over as a page (they went into the last chapter once).
+    func testAdoptingAPageKeepsItAPage() async throws {
+        let book = try await Book.create(at: temp.appendingPathComponent("Seiten.crea"), title: "Der Leuchtturm", author: "Erika Muster")
+        let dedication = try book.addPage(.dedication)
+        _ = try await book.saveVersion()
+        let branch = try await book.startExperiment(named: "Anderer Anfang", carryChanges: false)
+        var page = try book.readScene(dedication.id)
+        page.body = "Für Lene\n"
+        try book.writeScene(page)
+        let foreword = try book.addPage(.foreword)
+        // Not where a foreword usually goes: the experiment's place counts.
+        try book.updateManifest { $0.movePage(foreword.id, by: 1) }
+        _ = try await book.saveVersion()
+
+        _ = try await book.adoptScenes([dedication.id, foreword.id], from: branch)
+        XCTAssertEqual(book.manifest.front.map(\.sceneID), [dedication.id])
+        XCTAssertEqual(book.manifest.back.map(\.sceneID), [foreword.id])
+        XCTAssertEqual(book.manifest.sceneIDs.count, 1, "nothing new in the story")
+        XCTAssertEqual(try book.readScene(dedication.id).body, "Für Lene\n")
+        XCTAssertEqual(book.manifest.textIDs, [dedication.id, book.manifest.sceneIDs[0], foreword.id])
+        XCTAssertTrue(book.manifest.hasText(foreword.id) && !book.manifest.hasText("xyz"))
+    }
+
+    func testQuoteConversionCounts() {
+        let texts = ["»Ja«, sagte sie.\n", "\"Ja\", sagte sie. 'Nein.'\n", "Nichts.\n"]
+        let offer = QuoteConversion(style: .guillemets, texts: texts, afterChange: true)
+        XCTAssertEqual(offer?.marks, 4)
+        XCTAssertEqual(offer?.scenes, 1)
+        XCTAssertEqual(QuoteConversion.converted(texts[1], to: .guillemets).text, "»Ja«, sagte sie. ›Nein.‹\n")
+        XCTAssertNil(QuoteConversion(style: .guillemets, texts: [texts[0]], afterChange: false))
+        XCTAssertEqual(Manifest.list(" Erika Muster, Paul Beispiel ,, "), ["Erika Muster", "Paul Beispiel"])
+    }
+
     func testMergingRightsAndPages() throws {
         let base = try Manifest.parse("""
         format: 1

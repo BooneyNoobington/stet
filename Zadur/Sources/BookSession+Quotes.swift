@@ -1,15 +1,6 @@
 import Foundation
 import ZadurCore
 
-/// What "Anführungszeichen angleichen" would change, asked before it does.
-struct QuoteConversion: Equatable {
-    var style: QuoteStyle
-    var marks: Int
-    var scenes: Int
-    /// Asked right after the style was changed (then "no" keeps the text as it is).
-    var afterChange: Bool
-}
-
 extension BookSession {
     /// The book's quotation marks: typed quotes become these, exports set them. Asks whether the
     /// marks already in the text should change too.
@@ -24,20 +15,13 @@ extension BookSession {
     func offerQuoteConversion(afterChange: Bool = false) async {
         await persist()
         let style = manifest.quoteStyle
-        var marks = 0
-        var scenes = 0
+        var texts: [String] = []
         for id in textOrder {
-            guard let text = await sceneText(id) else { continue }
-            let changes = Typography.changes(from: text, to: Typography.quotes(text, style: style))
-            if changes > 0 {
-                marks += changes
-                scenes += 1
-            }
+            if let text = await sceneText(id) { texts.append(text) }
         }
-        if marks > 0 {
-            quoteConversion = QuoteConversion(style: style, marks: marks, scenes: scenes, afterChange: afterChange)
-        } else if !afterChange {
-            showToast(Toast(message: "Alle Anführungszeichen im Buch sind schon \(style.sample)"))
+        quoteConversion = QuoteConversion(style: style, texts: texts, afterChange: afterChange)
+        if quoteConversion == nil, !afterChange {
+            showToast(Toast(message: QuoteConversion.nothingToDo(style)))
         }
     }
 
@@ -53,8 +37,7 @@ extension BookSession {
         for id in textOrder {
             if id == selectedSceneID {
                 guard let text = try? await editor.text() else { continue }
-                let converted = Typography.quotes(text, style: style)
-                let changes = Typography.changes(from: text, to: converted)
+                let (converted, changes) = QuoteConversion.converted(text, to: style)
                 guard changes > 0 else { continue }
                 let selection = await editor.selection()
                 try? await editor.replaceText(converted)
@@ -62,8 +45,7 @@ extension BookSession {
                 marks += changes
                 scenes += 1
             } else if var scene = try? book.readScene(id) {
-                let converted = Typography.quotes(scene.body, style: style)
-                let changes = Typography.changes(from: scene.body, to: converted)
+                let (converted, changes) = QuoteConversion.converted(scene.body, to: style)
                 guard changes > 0 else { continue }
                 scene.body = converted
                 do {
@@ -77,8 +59,7 @@ extension BookSession {
         }
         await persist()
         sceneFilesChanged()
-        let place = scenes == 1 ? "einer Szene" : "\(scenes) Szenen"
-        showToast(Toast(message: "\(marks.formatted()) Anführungszeichen in \(place) angeglichen. Der Stand davor ist als Schnappschuss im Verlauf."))
+        showToast(Toast(message: QuoteConversion.done(marks: marks, scenes: scenes)))
     }
 
     /// A scene's text: from the editor for the one being shown, else from its file.

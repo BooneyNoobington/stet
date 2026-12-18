@@ -393,6 +393,7 @@ struct BookView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showsVersions = false
+    @State private var showsBookDetails = false
     @State private var showsStats = false
     @State private var showsTimeline = false
     @State private var showsProofs = false
@@ -463,6 +464,11 @@ struct BookView: View {
         @Bindable var model = model
         NavigationSplitView {
             List(selection: $model.selectedSceneID) {
+                if !model.contents.front.isEmpty {
+                    Section("Buchanfang") {
+                        ForEach(model.contents.front) { pageRow($0) }
+                    }
+                }
                 ForEach(model.chapters) { chapter in
                     if let part = chapter.partTitle {
                         Text(part.uppercased()).font(.caption.bold()).foregroundStyle(.secondary)
@@ -487,12 +493,27 @@ struct BookView: View {
                         .contextMenu { chapterMenu(chapter) }
                     }
                 }
+                if !model.contents.back.isEmpty {
+                    Section("Buchende") {
+                        ForEach(model.contents.back) { pageRow($0) }
+                    }
+                }
+                if !model.contents.unplaced.isEmpty {
+                    Section {
+                        ForEach(model.contents.unplaced) { sceneRow($0, in: nil) }
+                    } header: {
+                        Text("Nicht zugeordnet")
+                    } footer: {
+                        Text("Szenen, die in keinem Kapitel stehen. Lange drücken: in ein Kapitel verschieben.")
+                    }
+                }
             }
             .navigationTitle(model.bookTitle ?? "")
             // Tap the book's title: what's about the whole book, and its versions (the Mac's
             // version menu).
             .toolbarTitleMenu {
                 Section {
+                    Button("Buch-Details …", systemImage: "book.closed") { showsBookDetails = true }
                     Button("Statistik", systemImage: "chart.bar") { showsStats = true }
                     Button("Zeitleiste", systemImage: "calendar") { showsTimeline = true }
                     Button("Nachweise", systemImage: "checkmark.seal") { showsProofs = true }
@@ -534,6 +555,12 @@ struct BookView: View {
                     Menu {
                         Button("Neue Szene", systemImage: "doc.badge.plus") { model.addScene(after: model.selectedSceneID) }
                         Button("Neues Kapitel", systemImage: "folder.badge.plus") { model.addChapter(after: model.selectedChapterID) }
+                        Menu("Buchseite", systemImage: "doc.plaintext") {
+                            ForEach(PageKind.allCases) { kind in
+                                Button(kind.label, systemImage: kind.symbol) { model.addPage(kind) }
+                            }
+                        }
+                        .menuOrder(.fixed)  // in the book's order, though the menu opens upwards
                     } label: {
                         Label("Neu", systemImage: "plus")
                             .labelStyle(.iconOnly)
@@ -578,17 +605,19 @@ struct BookView: View {
         }
         .confirmationDialog("„\(deleting?.title ?? "")“ löschen?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { scene in
-            Button("Szene löschen", role: .destructive) { model.deleteScene(scene.id, openingNext: !isCompact) }
+            Button(isPage(scene) ? "Seite löschen" : "Szene löschen", role: .destructive) { model.deleteScene(scene.id, openingNext: !isCompact) }
         } message: { scene in
+            let what = isPage(scene) ? "Die Seite" : "Die Szene"
             Text(model.isSaved(scene: scene.id)
-                 ? "Die Szene verschwindet aus dem Buch. Alle gesicherten Versionen bleiben im Verlauf erhalten."
-                 : "Die Szene ist noch in keiner Version gesichert und ist dann verloren.")
+                 ? "\(what) verschwindet aus dem Buch. Alle gesicherten Versionen bleiben im Verlauf erhalten."
+                 : "\(what) ist noch in keiner Version gesichert und ist dann verloren.")
         }
         .sheet(isPresented: $asksForAuthor) { AuthorSheet() }
         .sheet(item: $model.serverTask) { ServerSheet(task: $0) }
         .sheet(item: $model.loginRequest) { LoginSheet(request: $0) }
         .fullScreenCover(isPresented: Binding(get: { model.openMerge != nil }, set: { _ in })) { MergeView() }
         .sheet(isPresented: $showsVersions) { VersionsSheet { showsVersions = false } }
+        .sheet(isPresented: $showsBookDetails) { BookDetailsSheet() }
         .sheet(isPresented: $showsStats) { StatsSheet { showsStats = false } }
         .sheet(isPresented: $showsTimeline) { TimelineSheet { showsTimeline = false } }
         .sheet(isPresented: $showsProofs) { ProofSheet() }
@@ -608,7 +637,50 @@ struct BookView: View {
         }
     }
 
-    private func sceneRow(_ scene: SceneRow, in chapter: ChapterRow) -> some View {
+    private func isPage(_ scene: SceneRow) -> Bool { (model.contents.front + model.contents.back).contains { $0.id == scene.id } }
+
+    /// A book page: its symbol instead of the status dot; its kind, place and deletion in the menu.
+    private func pageRow(_ page: PageRow) -> some View {
+        HStack {
+            Image(systemName: page.kind.symbol)
+                .imageScale(.small)
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+                .accessibilityLabel(page.kind.label)
+            Text(page.scene.title).lineLimit(1)
+            Spacer()
+            Text("\(page.scene.words)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .tag(page.id)
+        .contextMenu {
+            Button("Details …", systemImage: "info.circle") { Task { await model.showDetails(scene: page.id) } }
+            Button("Seite umbenennen …", systemImage: "pencil") { model.startRenamingScene(page.id) }
+            Picker("Art der Seite", systemImage: "doc.plaintext", selection: Binding(get: { page.kind }, set: { model.setPageKind($0, of: page.id) })) {
+                ForEach(PageKind.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.menu)
+            Button("Nach oben", systemImage: "arrow.up") { model.movePage(page.id, by: -1) }
+                .disabled(model.contents.front.first?.id == page.id)
+            Button("Nach unten", systemImage: "arrow.down") { model.movePage(page.id, by: 1) }
+                .disabled(model.contents.back.last?.id == page.id)
+            moveMenu(page.id, from: nil)
+            Divider()
+            Button("Seite löschen …", systemImage: "trash", role: .destructive) { deleting = page.scene }
+        }
+        .swipeActions { Button("Löschen") { deleting = page.scene }.tint(.red) }
+    }
+
+    private func moveMenu(_ id: String, from chapter: ChapterRow?) -> some View {
+        Menu("In Kapitel verschieben", systemImage: "arrow.turn.down.right") {
+            ForEach(model.chapters) { target in
+                Button(target.title) { model.moveScene(id, toChapter: target.id) }
+                    .disabled(target.id == chapter?.id)
+            }
+        }
+    }
+
+    /// `chapter`: nil for a scene no chapter has.
+    private func sceneRow(_ scene: SceneRow, in chapter: ChapterRow?) -> some View {
         HStack {
             StatusDot(status: scene.status)
             Text(scene.title).lineLimit(1)
@@ -619,11 +691,13 @@ struct BookView: View {
         .contextMenu {
             Button("Details …", systemImage: "info.circle") { Task { await model.showDetails(scene: scene.id) } }
             Button("Szene umbenennen …", systemImage: "pencil") { model.startRenamingScene(scene.id) }
-            Button("Neue Szene danach", systemImage: "doc.badge.plus") { model.addScene(toChapter: chapter.id, after: scene.id) }
-            Menu("In Kapitel verschieben", systemImage: "arrow.turn.down.right") {
-                ForEach(model.chapters) { target in
-                    Button(target.title) { model.moveScene(scene.id, toChapter: target.id) }
-                        .disabled(target.id == chapter.id)
+            if let chapter {
+                Button("Neue Szene danach", systemImage: "doc.badge.plus") { model.addScene(toChapter: chapter.id, after: scene.id) }
+            }
+            moveMenu(scene.id, from: chapter)
+            Menu("Zur Buchseite machen", systemImage: "doc.plaintext") {
+                ForEach(PageKind.allCases) { kind in
+                    Button(kind.label, systemImage: kind.symbol) { model.makePage(scene.id, kind: kind) }
                 }
             }
             Divider()

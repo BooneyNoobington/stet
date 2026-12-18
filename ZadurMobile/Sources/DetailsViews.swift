@@ -5,7 +5,10 @@ import ZadurKit
 /// its part's facts (`manuscript.yaml`). Fact rows hold the book's fields, empty ones included.
 struct Details: Equatable {
     var sceneID: String?
-    var chapterID: String
+    /// Nil for a book page, and for a scene no chapter has.
+    var chapterID: String?
+    /// The kind of book page (dedication, afterword …), if the scene is one.
+    var pageKind: PageKind?
     var sceneTitle = ""
     /// The scene's first words: what the contents list shows while it has no title.
     var opening = ""
@@ -37,18 +40,22 @@ struct Details: Equatable {
 }
 
 extension MobileBook {
-    /// A scene's details with its chapter's and part's, or a chapter's alone; nil if it's gone.
-    func details(scene sceneID: String?, chapter chapterID: String) -> Details? {
-        guard let chapter = manifest.chapter(withID: chapterID) else { return nil }
-        var details = Details(sceneID: sceneID, chapterID: chapter.id)
+    /// A scene's details with its chapter's and part's, a book page's, or a chapter's alone; nil
+    /// if it's gone.
+    func details(scene sceneID: String?, chapter chapterID: String?) -> Details? {
+        let chapter = chapterID.flatMap { manifest.chapter(withID: $0) }
+        guard sceneID != nil || chapter != nil else { return nil }
+        var details = Details(sceneID: sceneID, chapterID: chapter?.id)
         if let sceneID {
-            guard manifest.sceneIDs.contains(sceneID), let scene = try? readScene(sceneID) else { return nil }
+            guard hasText(sceneID), let scene = try? readScene(sceneID) else { return nil }
+            details.pageKind = manifest.page(sceneID)?.pageKind
             details.sceneTitle = scene.title ?? ""
             details.opening = TextStats.opening(of: scene.body)
             details.status = scene.status
             details.synopsis = scene.synopsis ?? ""
             details.sceneFacts = manifest.factRows(for: scene)
         }
+        guard let chapter else { return details }
         details.chapterTitle = chapter.title
         details.chapterFacts = Details.rows(manifest.sceneFactFields, chapter.facts)
         if let part = manifest.part(containingChapter: chapter.id) {
@@ -66,7 +73,7 @@ extension MobileBook {
         func changed(_ new: [Fact], _ old: [Fact]) -> [Fact] {
             new.filter { fact in fact.value != (old.first { $0.key == fact.key }?.value ?? "") }
         }
-        if let id = draft.sceneID, manifest.sceneIDs.contains(id) {
+        if let id = draft.sceneID, hasText(id) {
             var scene = try readScene(id)
             let before = scene
             if draft.sceneTitle != original.sceneTitle { scene.title = draft.sceneTitle.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -76,14 +83,16 @@ extension MobileBook {
                 manifest.setFact(fact.key, to: fact.value, in: &scene)
             }
             if scene != before { try writeScene(scene) }
+            if let kind = draft.pageKind, kind != original.pageKind { try updateManifest { $0.setPageKind(kind, of: id) } }
         }
+        guard let chapterID = draft.chapterID else { return }
         let title = draft.chapterTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let retitled = draft.chapterTitle != original.chapterTitle && !title.isEmpty  // never empty, as on the Mac
         let chapterFacts = changed(draft.chapterFacts, original.chapterFacts)
         let partFacts = changed(draft.partFacts, original.partFacts)
         guard retitled || !chapterFacts.isEmpty || !partFacts.isEmpty else { return }
         try updateManifest { manifest in
-            manifest.updateChapter(draft.chapterID) { chapter in
+            manifest.updateChapter(chapterID) { chapter in
                 if retitled { chapter.title = title }
                 for fact in chapterFacts { chapter.facts = Fact.setting(fact.key, to: fact.value, in: chapter.facts) }
             }
@@ -155,14 +164,20 @@ struct DetailsSheet: View {
             Button("Hinzufügen") { addField() }
             Button("Abbrechen", role: .cancel) { newField = "" }
         } message: {
-            Text("Es bleibt, sobald es einen Wert hat. Felder für alle Szenen legst du auf dem Mac beim Buch fest.")
+            Text("Es bleibt, sobald es einen Wert hat. Felder für alle Szenen legst du in den Buch-Details fest (über den Titel des Buchs).")
         }
     }
 
     private func form(_ draft: Binding<Details>) -> some View {
         Form {
+            let isPage = draft.wrappedValue.pageKind != nil
             if draft.wrappedValue.sceneID != nil {
-                Section("Szene") {
+                Section {
+                    if let kind = draft.wrappedValue.pageKind {
+                        Picker("Art", selection: Binding(get: { kind }, set: { draft.wrappedValue.pageKind = $0 })) {
+                            ForEach(PageKind.allCases) { Text($0.label).tag($0) }
+                        }
+                    }
                     row("Titel") {
                         TextField("Titel", text: draft.sceneTitle, prompt: Text(draft.wrappedValue.opening.isEmpty ? "Ohne Titel" : draft.wrappedValue.opening))
                     }
@@ -170,9 +185,18 @@ struct DetailsSheet: View {
                         Text("–").tag(SceneStatus?.none)
                         ForEach(SceneStatus.allCases) { Text($0.label).tag(SceneStatus?.some($0)) }
                     }
-                    TextField("Zusammenfassung", text: draft.synopsis, prompt: Text("Zusammenfassung"), axis: .vertical)
-                        .lineLimit(2...6)
+                    // A book page has no summary and no facts: it isn't part of the story.
+                    if !isPage {
+                        TextField("Zusammenfassung", text: draft.synopsis, prompt: Text("Zusammenfassung"), axis: .vertical)
+                            .lineLimit(2...6)
+                    }
+                } header: {
+                    Text(isPage ? "Buchseite" : "Szene")
+                } footer: {
+                    if let kind = draft.wrappedValue.pageKind { Text(kind.explanation) }
                 }
+            }
+            if draft.wrappedValue.sceneID != nil, !isPage {
                 Section {
                     ForEach(draft.sceneFacts) { $fact in
                         factRow($fact, inherited: draft.wrappedValue.inherited(fact.key, includingChapter: true))
@@ -184,17 +208,19 @@ struct DetailsSheet: View {
                     Text("Grau: was die Szene vom Kapitel oder Teil übernimmt, solange ihr Feld leer ist. Mit [[Name]] verweist ein Wert ins Wiki.")
                 }
             }
-            Section {
-                row("Titel") {
-                    TextField("Titel", text: draft.chapterTitle, prompt: Text("Kapitel"))
+            if draft.wrappedValue.chapterID != nil {
+                Section {
+                    row("Titel") {
+                        TextField("Titel", text: draft.chapterTitle, prompt: Text("Kapitel"))
+                    }
+                    ForEach(draft.chapterFacts) { $fact in
+                        factRow($fact, inherited: draft.wrappedValue.inherited(fact.key, includingChapter: false))
+                    }
+                } header: {
+                    Text("Kapitel")
+                } footer: {
+                    Text("Fakten des Kapitels gelten für alle seine Szenen, die selbst keine haben.")
                 }
-                ForEach(draft.chapterFacts) { $fact in
-                    factRow($fact, inherited: draft.wrappedValue.inherited(fact.key, includingChapter: false))
-                }
-            } header: {
-                Text("Kapitel")
-            } footer: {
-                Text("Fakten des Kapitels gelten für alle seine Szenen, die selbst keine haben.")
             }
             if draft.wrappedValue.partID != nil {
                 Section {

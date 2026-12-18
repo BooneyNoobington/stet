@@ -224,8 +224,6 @@ final class WebEditor: NSObject {
         }
     }
 
-    /// Replaces the whole text as one edit that can be undone (an older version brought back).
-
     /// In someone else's book, new comments carry this name (`{>>@Name: …<<}`); nil: none.
     func setCommentAuthor(_ name: String?) async {
         _ = try? await call("window.zadur.setCommentAuthor(n); return true", ["n": name ?? NSNull()])
@@ -236,8 +234,30 @@ final class WebEditor: NSObject {
         Task { _ = try? await call("return window.zadur.format('todo')") }
     }
 
+    /// Replaces the whole text as one edit that can be undone (an older version brought back).
     func replaceText(_ text: String) async throws {
         try await call("window.zadur.replaceText(text); return true", ["text": text])
+    }
+
+    /// As `replaceText`, but only from the first to the last place that differs: the cursor and
+    /// what's on screen stay where they are.
+    func change(to new: String) async throws {
+        let old = try await text()
+        guard let (range, replacement) = Self.difference(from: old, to: new) else { return }
+        try await replaceRange(from: range.location, to: NSMaxRange(range), with: replacement)
+    }
+
+    /// What turns `old` into `new`: one range and its replacement; nil if they're the same.
+    nonisolated static func difference(from old: String, to new: String) -> (range: NSRange, replacement: String)? {
+        let a = Array(old.utf16), b = Array(new.utf16)
+        guard a != b else { return nil }
+        var start = 0
+        while start < min(a.count, b.count), a[start] == b[start] { start += 1 }
+        if start > 0, UTF16.isLeadSurrogate(a[start - 1]) { start -= 1 }  // not through an emoji
+        var end = 0
+        while end < min(a.count, b.count) - start, a[a.count - 1 - end] == b[b.count - 1 - end] { end += 1 }
+        if end > 0, UTF16.isTrailSurrogate(a[a.count - end]) { end -= 1 }
+        return (NSRange(location: start, length: a.count - end - start), String(decoding: b[start..<(b.count - end)], as: UTF16.self))
     }
 
     func text() async throws -> String {

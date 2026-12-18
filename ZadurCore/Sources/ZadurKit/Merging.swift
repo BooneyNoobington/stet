@@ -158,8 +158,14 @@ extension Manifest {
 
 extension Manifest {
     /// Adds a scene where `other` has it (after the same predecessor, in the same chapter),
-    /// or at the end of the last chapter if that chapter doesn't exist here.
+    /// or at the end of the last chapter if that chapter doesn't exist here. A book page
+    /// (dedication, foreword …) stays one: where it is here, else as `other` has it.
     public mutating func place(_ id: String, like other: Manifest?) {
+        if page(id) != nil { return }
+        if let other, let page = other.page(id) {
+            insertPage(page, inFront: other.front.contains(page))
+            return
+        }
         if let chapter = other?.chapter(containing: id), let ours = self.chapter(withID: chapter.id) {
             let order = chapter.sceneIDs
             let predecessor = order[..<(order.firstIndex(of: id) ?? 0)].reversed().first { ours.sceneIDs.contains($0) }
@@ -173,7 +179,7 @@ extension Manifest {
     /// Adds a scene that one side of a merge deleted and the writer keeps: where the side that
     /// still has it has it.
     public mutating func putBack(_ id: String, ours: Manifest?, theirs: Manifest?) {
-        place(id, like: theirs?.sceneIDs.contains(id) == true ? theirs : ours)
+        place(id, like: theirs?.hasText(id) == true ? theirs : ours)
     }
 }
 

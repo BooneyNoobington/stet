@@ -60,9 +60,7 @@ private struct DetailsForm: View {
                         Picker("Art", selection: Binding(get: { page.pageKind }, set: { session.setPageKind($0, of: scene.id) })) {
                             ForEach(PageKind.allCases) { Text($0.label).tag($0) }
                         }
-                        .help(page.pageKind.hasHeading
-                              ? "Steht mit dem Titel als Überschrift vor oder nach der Geschichte. Zählt nicht zu den Wörtern des Buchs."
-                              : "Steht ohne Überschrift auf einer eigenen Seite, im Buch auf einer rechten. Der Titel ist nur für die Seitenleiste.")
+                        .help(page.pageKind.explanation)
                     }
                     TextField("Titel", text: Binding(
                         get: { scene.title ?? "" },
@@ -152,11 +150,7 @@ private struct DetailsForm: View {
                 ))
                 TextField("Autor:in", text: Binding(
                     get: { session.manifest.authors.joined(separator: ", ") },
-                    set: { value in
-                        session.updateBook {
-                            $0.authors = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                        }
-                    }
+                    set: { value in session.updateBook { $0.authors = Manifest.list(value) } }
                 ))
                 TextField("Sprache", text: Binding(
                     get: { session.manifest.language },
@@ -195,11 +189,7 @@ private struct DetailsForm: View {
                 LabeledContent("Wörter", value: session.totalWords.formatted())
                 TextField("Fakten-Felder", text: Binding(
                     get: { session.manifest.sceneFactFields.joined(separator: ", ") },
-                    set: { value in
-                        session.updateBook {
-                            $0.sceneFactFields = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                        }
-                    }
+                    set: { value in session.updateBook { $0.sceneFactFields = Manifest.list(value) } }
                 ))
                 .help("Die Felder, die jede Szene anbietet, durch Kommas getrennt – z. B. Datum, Uhrzeit, Ort, Perspektive, Wetter.")
                 LabeledContent("Backups") {

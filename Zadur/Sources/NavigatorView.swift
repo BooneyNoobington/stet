@@ -220,15 +220,3 @@ struct PageMenuItems: View {
         }
     }
 }
-
-extension PageKind {
-    var symbol: String {
-        switch self {
-        case .dedication: "heart"
-        case .epigraph: "quote.opening"
-        case .foreword, .afterword: "text.alignleft"
-        case .acknowledgements: "hands.sparkles"
-        case .page: "doc.plaintext"
-        }
-    }
-}

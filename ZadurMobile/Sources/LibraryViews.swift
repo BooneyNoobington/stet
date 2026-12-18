@@ -1,7 +1,4 @@
-import ImageIO
-import PhotosUI
 import SwiftUI
-import UniformTypeIdentifiers
 import ZadurKit
 
 // MARK: - Library: the books on this device as a shelf of covers
@@ -18,7 +15,6 @@ struct LibraryView: View {
     @State private var coverTarget: LocalBook?
     @State private var showsPhotos = false
     @State private var showsFiles = false
-    @State private var photo: PhotosPickerItem?
 
     private var compact: Bool { sizeClass == .compact }
     private var margin: CGFloat { compact ? 20 : 32 }
@@ -75,15 +71,8 @@ struct LibraryView: View {
         .sheet(isPresented: $showsNewBook) { NewBookSheet() }
         .sheet(isPresented: $showsSettings) { SettingsSheet() }
         .sheet(item: $model.serverTask) { ServerSheet(task: $0) }
-        .photosPicker(isPresented: $showsPhotos, selection: $photo, matching: .images)
-        .onChange(of: photo) { _, item in
-            guard let item, let book = coverTarget else { return }
-            photo = nil
-            Task { await takeCover(from: item, for: book) }
-        }
-        .fileImporter(isPresented: $showsFiles, allowedContentTypes: [.image]) { result in
-            guard case .success(let url) = result, let book = coverTarget else { return }
-            Task { await takeCover(from: url, for: book) }
+        .coverChooser(showsPhotos: $showsPhotos, showsFiles: $showsFiles) { file in
+            if let book = coverTarget { await model.setCover(of: book, from: file) }
         }
         .alert("Buch von diesem Gerät löschen?", isPresented: Binding(get: { model.deletion != nil }, set: { if !$0 { model.deletion = nil } }),
                presenting: model.deletion) { deletion in
@@ -160,30 +149,6 @@ struct LibraryView: View {
             }
         }
         Button("Löschen …", systemImage: "trash", role: .destructive) { Task { await model.askToDelete(book.url) } }
-    }
-
-    // MARK: A cover from Photos or Files
-
-    /// Photos hands over the picture's data (often HEIC); it goes into a file for the cover code,
-    /// which turns anything but JPEG and PNG into JPEG.
-    private func takeCover(from item: PhotosPickerItem, for book: LocalBook) async {
-        guard let data = try? await item.loadTransferable(type: Data.self) else { return }
-        let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("Titelbild-\(UUID().uuidString).\(ext)")
-        guard (try? data.write(to: file)) != nil else { return }
-        await model.setCover(of: book, from: file)
-        try? FileManager.default.removeItem(at: file)
-    }
-
-    /// A file from Files is only lent: it's copied before the cover code reads it.
-    private func takeCover(from url: URL, for book: LocalBook) async {
-        let lent = url.startAccessingSecurityScopedResource()
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("Titelbild-\(UUID().uuidString).\(url.pathExtension)")
-        let copied = (try? FileManager.default.copyItem(at: url, to: file)) != nil
-        if lent { url.stopAccessingSecurityScopedResource() }
-        guard copied else { return }
-        await model.setCover(of: book, from: file)
-        try? FileManager.default.removeItem(at: file)
     }
 }
 

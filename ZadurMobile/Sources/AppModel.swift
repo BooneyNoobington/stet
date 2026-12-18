@@ -8,8 +8,41 @@ import ZadurKit
 struct SceneRow: Identifiable, Hashable {
     let id: String
     let title: String
-    let words: Int
+    var words: Int
     var status: SceneStatus? = nil
+}
+
+/// A page of the book outside the story (dedication, motto, afterword …).
+struct PageRow: Identifiable, Hashable {
+    var scene: SceneRow
+    let kind: PageKind
+    var id: String { scene.id }
+}
+
+/// What the contents list shows, in the book's order.
+struct Contents {
+    var front: [PageRow] = []
+    var chapters: [ChapterRow] = []
+    var back: [PageRow] = []
+    /// Scene files the book doesn't mention ("Nicht zugeordnet", as on the Mac).
+    var unplaced: [SceneRow] = []
+
+    /// The story's words; book pages don't count.
+    var totalWords: Int { chapters.reduce(0) { $0 + $1.scenes.reduce(0) { $0 + $1.words } } }
+
+    var rows: [SceneRow] { front.map(\.scene) + chapters.flatMap(\.scenes) + back.map(\.scene) + unplaced }
+
+    func title(of id: String) -> String { rows.first { $0.id == id }?.title ?? id }
+
+    /// The scene's words as counted while typing.
+    mutating func setWords(_ words: Int, of id: String) {
+        for i in front.indices where front[i].id == id { front[i].scene.words = words }
+        for c in chapters.indices {
+            for i in chapters[c].scenes.indices where chapters[c].scenes[i].id == id { chapters[c].scenes[i].words = words }
+        }
+        for i in back.indices where back[i].id == id { back[i].scene.words = words }
+        for i in unplaced.indices where unplaced[i].id == id { unplaced[i].words = words }
+    }
 }
 
 /// A book in the library.
@@ -64,7 +97,7 @@ struct ChapterRow: Identifiable {
     let title: String
     /// The part's title on its first chapter.
     let partTitle: String?
-    let scenes: [SceneRow]
+    var scenes: [SceneRow]
 }
 
 /// The app's state. Git work runs one operation at a time on a background queue.
@@ -114,11 +147,15 @@ final class AppModel {
     }
     var renaming: Renaming?
 
+    /// "Anführungszeichen angleichen", asked before it changes the book's texts.
+    var quoteConversion: QuoteConversion?
+
     /// Whose details the details sheet shows: a scene's (with its chapter and part) or a chapter's.
     struct DetailsTarget: Identifiable {
         let sceneID: String?
-        let chapterID: String
-        var id: String { sceneID ?? chapterID }
+        /// Nil for a book page.
+        let chapterID: String?
+        var id: String { sceneID ?? chapterID ?? "" }
     }
     var details: DetailsTarget?
     /// A wiki entry to open once the details sheet has gone.
@@ -171,8 +208,9 @@ final class AppModel {
     private(set) var hasServer = false
     /// The open book's server, if it has one.
     private(set) var serverAddress: String?
-    private(set) var chapters: [ChapterRow] = []
-    private(set) var totalWords = 0
+    private(set) var contents = Contents()
+    var chapters: [ChapterRow] { contents.chapters }
+    var totalWords: Int { contents.totalWords }
     private(set) var versions: [GitCommit] = []
     /// The open book's writing statistics, read when they're shown.
     private(set) var stats: WritingStats?
@@ -449,6 +487,15 @@ final class AppModel {
         }
     }
 
+    static let busyMessage = "Das ging gerade nicht: Zadur sichert oder gleicht noch ab. Bitte gleich noch einmal."
+
+    /// Tells the writer how something ended that isn't an action of its own (`perform`).
+    func say(_ message: String, problem: Bool = false) {
+        status = message
+        isProblem = problem
+        fadeStatus()
+    }
+
     /// Good news goes away by itself after a moment; problems stay until the next action.
     private func fadeStatus() {
         guard !isProblem else { return }
@@ -610,6 +657,7 @@ final class AppModel {
         editorBody = nil
         status = ""
         openMerge = nil
+        quoteConversion = nil
         versionSheet = nil
         experiments = []
         milestones = []
@@ -625,7 +673,7 @@ final class AppModel {
         bookTitle = nil
         hasServer = false
         serverAddress = nil
-        chapters = []
+        contents = Contents()
         versions = []
         selectedSceneID = nil
         refreshLocalBooks()
@@ -633,7 +681,7 @@ final class AppModel {
 
     /// Reads the table of contents (every scene's title and words, as the sidebar shows them).
     func show(_ book: MobileBook) async throws {
-        let (rows, total, versions) = try await timed("Inhaltsverzeichnis (\(book.manifest.sceneIDs.count) Szenen)") {
+        let (contents, versions) = try await timed("Inhaltsverzeichnis (\(book.manifest.sceneIDs.count) Szenen)") {
             try Self.tableOfContents(book)
         }
         self.book = book
@@ -646,47 +694,43 @@ final class AppModel {
         _ = editor  // the writing pane takes a moment to start: now, not when the first scene opens
         hasServer = book.server != nil
         serverAddress = book.server
-        chapters = rows
-        totalWords = total
+        self.contents = contents
         self.versions = versions
         revision += 1
-        if let id = selectedSceneID, !book.manifest.sceneIDs.contains(id) { selectedSceneID = nil }
+        if let id = selectedSceneID, !book.hasText(id) { selectedSceneID = nil }
         await refreshVersions()
         Task { await loadProofInfo(opened: opened) }
-        record("\(book.title): \(total) Wörter, \(rows.count) Kapitel")
+        record("\(book.title): \(contents.totalWords) Wörter, \(contents.chapters.count) Kapitel")
     }
 
-    nonisolated private static func tableOfContents(_ book: MobileBook) throws -> ([ChapterRow], Int, [GitCommit]) {
-        let (rows, total) = rows(book, known: [:])
-        return (rows, total, try book.repository.log(limit: 15))
+    nonisolated private static func tableOfContents(_ book: MobileBook) throws -> (Contents, [GitCommit]) {
+        (contents(of: book, known: [:]), try book.repository.log(limit: 15))
     }
 
-    /// The contents list as the manifest has it, with the words in all; scenes in `known` aren't
-    /// read again.
-    nonisolated private static func rows(_ book: MobileBook, known: [String: SceneRow]) -> ([ChapterRow], Int) {
-        var rows: [ChapterRow] = []
-        var total = 0
-        func row(_ chapter: Chapter, part: String?) -> ChapterRow {
-            let scenes = chapter.sceneIDs.map { id -> SceneRow in
-                if let row = known[id] {
-                    total += row.words
-                    return row
-                }
-                let scene = try? book.readScene(id)
-                let words = scene.map { TextStats.words(in: $0.body) } ?? 0
-                total += words
-                return SceneRow(id: id, title: scene?.displayTitle ?? "Fehlt: \(id)", words: words, status: scene?.status)
-            }
-            return ChapterRow(id: chapter.id, title: chapter.title, partTitle: part, scenes: scenes)
+    /// The contents list as the manifest has it; scenes in `known` aren't read again.
+    nonisolated private static func contents(of book: MobileBook, known: [String: SceneRow]) -> Contents {
+        func row(_ id: String) -> SceneRow {
+            if let row = known[id] { return row }
+            let scene = try? book.readScene(id)
+            return SceneRow(id: id, title: scene?.displayTitle ?? "Fehlt: \(id)",
+                            words: scene.map { TextStats.words(in: $0.body) } ?? 0, status: scene?.status)
         }
+        func page(_ page: BookPage) -> PageRow { PageRow(scene: row(page.sceneID), kind: page.pageKind) }
+        func chapterRow(_ chapter: Chapter, part: String?) -> ChapterRow {
+            ChapterRow(id: chapter.id, title: chapter.title, partTitle: part, scenes: chapter.sceneIDs.map(row))
+        }
+        var contents = Contents(front: book.manifest.front.map(page), back: book.manifest.back.map(page),
+                                unplaced: book.unplacedSceneIDs().map(row))
         for node in book.manifest.structure {
             switch node {
-            case .chapter(let chapter): rows.append(row(chapter, part: nil))
+            case .chapter(let chapter): contents.chapters.append(chapterRow(chapter, part: nil))
             case .part(let part):
-                for (index, chapter) in part.chapters.enumerated() { rows.append(row(chapter, part: index == 0 ? part.title : nil)) }
+                for (index, chapter) in part.chapters.enumerated() {
+                    contents.chapters.append(chapterRow(chapter, part: index == 0 ? part.title : nil))
+                }
             }
         }
-        return (rows, total)
+        return contents
     }
 
     var firstSceneID: String? { book?.manifest.sceneIDs.first }
@@ -747,7 +791,7 @@ final class AppModel {
 
     /// Takes the scene out of the book. Side by side, the next scene opens in its place.
     func deleteScene(_ id: String, openingNext: Bool) {
-        let order = book?.manifest.sceneIDs ?? []
+        let order = book?.textOrder ?? []
         let wasOpen = selectedSceneID == id
         changeStructure { try $0.deleteScene(id) }
         guard wasOpen, openingNext, let index = order.firstIndex(of: id) else { return }
@@ -787,12 +831,11 @@ final class AppModel {
     /// Changes the structure and shows the new contents list. What's typed needn't be written
     /// first: the editor writes only a scene's text, and not into a scene that was deleted.
     /// `reading`: scenes whose title or words changed.
-    private func changeStructure(reading changed: Set<String> = [], _ change: (MobileBook) throws -> Void) {
+    func changeStructure(reading changed: Set<String> = [], _ change: (MobileBook) throws -> Void) {
         guard let book else { return }
         guard !busy else {
             // Git is at work on the book's files (a question answered just as a sync began).
-            status = "Das ging gerade nicht: Zadur sichert oder gleicht noch ab. Bitte gleich noch einmal."
-            isProblem = true
+            say(Self.busyMessage, problem: true)
             return
         }
         do {
@@ -802,11 +845,19 @@ final class AppModel {
             isProblem = true
             record("Struktur: \(error.localizedDescription)")
         }
-        var known = Dictionary(chapters.flatMap(\.scenes).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        refreshContents(reading: changed)
+    }
+
+    /// Shows the contents list as the book has it now, reading again only the scenes in
+    /// `changed` and the open one (its words may have changed while typing).
+    func refreshContents(reading changed: Set<String> = []) {
+        guard let book else { return }
+        bookTitle = book.title
+        var known = Dictionary(contents.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for id in changed { known[id] = nil }
-        if let open = selectedSceneID { known[open] = nil }  // its words may have changed while typing
-        (chapters, totalWords) = Self.rows(book, known: known)
-        if let id = selectedSceneID, !book.manifest.sceneIDs.contains(id) { selectedSceneID = nil }
+        if let open = selectedSceneID { known[open] = nil }
+        contents = Self.contents(of: book, known: known)
+        if let id = selectedSceneID, !book.hasText(id) { selectedSceneID = nil }
     }
 
     /// Who wrote here last, as a suggestion for the writer's name; nil if nobody has put theirs.
@@ -820,10 +871,10 @@ final class AppModel {
 
     /// Shows a scene's details: title, status, summary and facts, and its chapter's and part's.
     func showDetails(scene id: String) async {
-        guard let chapter = book?.manifest.chapter(containing: id) else { return }
+        guard let book, book.hasText(id) else { return }
         await persistEditor()  // the summary's placeholder: the scene's first words as typed
         editor.hideKeyboard()
-        details = DetailsTarget(sceneID: id, chapterID: chapter.id)
+        details = DetailsTarget(sceneID: id, chapterID: book.manifest.chapter(containing: id)?.id)
     }
 
     /// Shows a chapter's title and facts, and its part's.
@@ -884,8 +935,7 @@ final class AppModel {
     func openInEditor(_ id: String) async {
         guard let book else { return }
         await persistEditor()  // the scene that was open, or what was just typed in this one
-        let quotes = (book.manifest.quotes ?? .standard(forLanguage: book.manifest.language)).rawValue
-        await editor.apply(quotes: quotes, language: book.manifest.language)
+        await editor.apply(quotes: book.manifest.quoteStyle.rawValue, language: book.manifest.language)
         do {
             let scene = try book.readScene(id)
             if editorSceneID != id || editorBody != scene.body {
@@ -905,6 +955,26 @@ final class AppModel {
         }
     }
 
+    /// The book's language or quotation marks changed in its details.
+    func bookLanguageChanged() {
+        guard let manifest = book?.manifest else { return }
+        Task { await editor.apply(quotes: manifest.quoteStyle.rawValue, language: manifest.language) }
+        refreshSpellingVocabulary()
+    }
+
+    /// The book's publication year, if it has one (for the copyright statement).
+    var bookYear: Int? { book?.manifest.year }
+
+    /// Gives the scene a new text in the editor, as one edit that can be undone, and writes it to
+    /// disk. False if the editor has another scene: then the file is the caller's to change.
+    func replaceInEditor(_ id: String, with text: String) async throws -> Bool {
+        guard editorSceneID == id else { return false }
+        try await editor.change(to: text)
+        editorDirty = true
+        await persistEditor()
+        return true
+    }
+
     private func editorChanged() {
         editorDirty = true
         scheduleSpellCheck()
@@ -918,16 +988,8 @@ final class AppModel {
 
     /// The open scene's words, as the editor counts them while typing.
     private func editorCounted(_ words: Int) {
-        guard let id = editorSceneID else { return }
-        var changed = false
-        chapters = chapters.map { chapter in
-            guard let index = chapter.scenes.firstIndex(where: { $0.id == id }), chapter.scenes[index].words != words else { return chapter }
-            var scenes = chapter.scenes
-            scenes[index] = SceneRow(id: id, title: scenes[index].title, words: words, status: scenes[index].status)
-            changed = true
-            return ChapterRow(id: chapter.id, title: chapter.title, partTitle: chapter.partTitle, scenes: scenes)
-        }
-        if changed { totalWords = chapters.flatMap(\.scenes).reduce(0) { $0 + $1.words } }
+        guard let id = editorSceneID, contents.rows.first(where: { $0.id == id })?.words != words else { return }
+        contents.setWords(words, of: id)
     }
 
     /// Writes what's typed to disk, now; one write after the other.
@@ -956,7 +1018,7 @@ final class AppModel {
         }
         editorBody = text
         // Not into a scene deleted in the meantime: that would bring it back, outside the book.
-        guard book.manifest.sceneIDs.contains(id) else { return }
+        guard book.hasText(id) else { return }
         do {
             // Only the text: the title (front matter) may have changed since the scene was loaded.
             var scene = try book.readScene(id)
@@ -1010,7 +1072,7 @@ final class AppModel {
     /// list has selected: the editor may still be loading it).
     func loadSceneHistory() async {
         await persistEditor()
-        guard let book, let id = selectedSceneID, book.manifest.sceneIDs.contains(id) else { sceneHistory = nil; return }
+        guard let book, let id = selectedSceneID, book.hasText(id) else { sceneHistory = nil; return }
         let url = book.url
         do {
             let scene = try book.readScene(id)
@@ -1264,9 +1326,8 @@ final class AppModel {
     /// The scenes an entry's names occur in, in reading order ("Kommt vor in").
     func mentions(of entry: WikiEntry) -> [Mention] {
         guard let book, let wikiFolder else { return [] }
-        let titles = Dictionary(chapters.flatMap(\.scenes).map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
         return wikiFolder.appearances(of: entry, in: book.manifest.sceneIDs) { try? book.readScene($0).body }
-            .map { Mention(sceneID: $0.sceneID, title: titles[$0.sceneID] ?? $0.sceneID, count: $0.count) }
+            .map { Mention(sceneID: $0.sceneID, title: contents.title(of: $0.sceneID), count: $0.count) }
     }
 
     /// Closes the wiki and opens the scene at the name's first mention.
@@ -1314,7 +1375,7 @@ final class AppModel {
 
     var bookAuthors: String { CriticMarkup.authorsLine(book?.manifest.authors ?? []) }
 
-    private func pushCommentAuthor() {
+    func pushCommentAuthor() {
         let name = commentAuthor
         Task { await editor.setCommentAuthor(name) }
     }
@@ -1329,10 +1390,9 @@ final class AppModel {
     func loadNotes() async {
         await persistEditor()
         guard let book else { notes = []; return }
-        let titles = Dictionary(chapters.flatMap(\.scenes).map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
         notes = book.manifest.sceneIDs.flatMap { id -> [NoteItem] in
             guard let body = try? book.readScene(id).body else { return [] }
-            return CriticMarkup.notes(in: body, sceneID: id, sceneTitle: titles[id] ?? id)
+            return CriticMarkup.notes(in: body, sceneID: id, sceneTitle: contents.title(of: id))
         }
     }
 
@@ -1536,10 +1596,10 @@ final class AppModel {
                 case "open":
                     book = try await measure("openRepository") { try MobileBook(url: destination) }
                     let opened = book!
-                    let (rows, total, _) = try await measure("tableOfContents") { try Self.tableOfContents(opened) }
+                    let (contents, _) = try await measure("tableOfContents") { try Self.tableOfContents(opened) }
                     results["scenes"] = opened.manifest.sceneIDs.count
-                    results["chapters"] = rows.count
-                    results["words"] = total
+                    results["chapters"] = contents.chapters.count
+                    results["words"] = contents.totalWords
                 case "edit":
                     let opened = try book.orThrow()
                     let id = opened.manifest.sceneIDs[min(defaults.integer(forKey: "spikeScene"), opened.manifest.sceneIDs.count - 1)]

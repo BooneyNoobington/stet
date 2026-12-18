@@ -219,7 +219,7 @@ final class BookSession: ObservableObject {
     /// Every scene file of the book in the order of the book: the book pages in front, the story,
     /// the pages at the back, the unplaced scenes. For search, spelling and quotation marks.
     var textOrder: [String] {
-        manifest.front.map(\.sceneID) + manifest.sceneIDs + manifest.back.map(\.sceneID) + unplacedSceneIDs
+        manifest.textIDs + unplacedSceneIDs
     }
 
     /// Scene files were changed directly (not through the editor), e.g. by "Alle ersetzen".

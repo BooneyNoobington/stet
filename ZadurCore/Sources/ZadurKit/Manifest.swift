@@ -106,6 +106,24 @@ public enum PageKind: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The SF Symbol in both apps' contents lists, where a scene has its status dot.
+    public var symbol: String {
+        switch self {
+        case .dedication: "heart"
+        case .epigraph: "quote.opening"
+        case .foreword, .afterword: "text.alignleft"
+        case .acknowledgements: "hands.sparkles"
+        case .page: "doc.plaintext"
+        }
+    }
+
+    /// What becomes of the page in the finished book.
+    public var explanation: String {
+        hasHeading
+            ? "Steht mit dem Titel als Überschrift vor oder nach der Geschichte. Zählt nicht zu den Wörtern des Buchs."
+            : "Steht ohne Überschrift auf einer eigenen Seite, im Buch auf einer rechten. Der Titel ist nur für das Inhaltsverzeichnis in Zadur."
+    }
+
     /// Dedication and motto stand on a page of their own, without a heading.
     public var hasHeading: Bool { self != .dedication && self != .epigraph }
 
@@ -182,6 +200,17 @@ extension Manifest {
 
     public func page(_ sceneID: String) -> BookPage? {
         (front + back).first { $0.sceneID == sceneID }
+    }
+
+    /// Every text of the book in its order: the pages in front, the story, the pages at the back.
+    public var textIDs: [String] { front.map(\.sceneID) + sceneIDs + back.map(\.sceneID) }
+
+    /// Whether the book has this scene, in a chapter or as a book page.
+    public func hasText(_ sceneID: String) -> Bool { page(sceneID) != nil || chapter(containing: sceneID) != nil }
+
+    /// What the writer typed into a field for several names: "Erika Muster, Paul Beispiel".
+    public static func list(_ text: String) -> [String] {
+        text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
     public var allIDs: Set<String> {

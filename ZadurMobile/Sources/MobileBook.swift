@@ -100,6 +100,22 @@ final class MobileBook {
         return files.filter { $0.hasSuffix(".md") }.map { String($0.dropLast(3)) }.filter { !known.contains($0) }.sorted()
     }
 
+    /// Every text of the book in its order, then the scene files it doesn't mention (as on the Mac).
+    var textOrder: [String] { manifest.textIDs + unplacedSceneIDs() }
+
+    /// Whether the book has this scene: in a chapter, as a book page, or as a file not placed yet.
+    func hasText(_ id: String) -> Bool { manifest.hasText(id) || FileManager.default.fileExists(atPath: sceneURL(id).path) }
+
+    /// Adds a book page (dedication, motto, foreword …): a new scene, titled for its kind, in
+    /// front of the story or after it as the kind belongs.
+    func addPage(_ kind: PageKind) throws -> SceneFile {
+        var scene = SceneFile(id: manifest.newSceneID(avoiding: unplacedSceneIDs()))
+        scene.title = kind.title(language: manifest.language)
+        try writeScene(scene)
+        try updateManifest { $0.insertPage(BookPage(kind, sceneID: scene.id)) }
+        return scene
+    }
+
     /// Adds an empty scene to `chapterID`, after `afterSceneID` (or at the end).
     func addScene(toChapter chapterID: String, after afterSceneID: String? = nil) throws -> SceneFile {
         let scene = SceneFile(id: manifest.newSceneID(avoiding: unplacedSceneIDs()))
