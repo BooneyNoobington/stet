@@ -190,6 +190,7 @@ struct SettingsSheet: View {
 
                 Section {
                     Toggle("Von selbst abgleichen", isOn: $model.syncsByItself)
+                    if !ServerCertificates.agreed.isEmpty { NavigationLink("Zertifikate") { CertificateList() } }
                 } header: {
                     Text("Server")
                 } footer: {

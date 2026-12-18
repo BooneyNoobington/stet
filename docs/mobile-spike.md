@@ -32,7 +32,7 @@
 
 **Update (2026-12-18, evening):** the feedback inbox, with comments from a returned Word file, see [Feedback](#feedback).
 
-**Update (2026-12-18, late):** syncing by itself, when a book opens and closes, after saving, and when the app is left, see [Syncing by itself](#syncing-by-itself).
+**Update (2026-12-18, late):** syncing by itself, when a book opens and closes, after saving, and when the app is left, see [Syncing by itself](#syncing-by-itself). Later that day: servers with a certificate of their own, which the writer agrees to once, see [Certificates of private servers](#certificates-of-private-servers).
 
 This is a spike, not a product: no export yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
 
@@ -126,11 +126,28 @@ Since 2026-12-17 this is the only way to a server besides `http://` and `git://`
 
 - **The server sheet** shows what the address needs: name and password/token for `https://` (and `http://`, with a warning that it goes unencrypted). For an SSH address (`ssh://` or `git@server:…`) it says that SSH doesn't work on the device and offers the same address with `https://`. A login is kept in the app's keychain (an internet password per scheme, host and port, as git's credential helpers keep them) once the server has taken it, and filled in again for every book on that server.
 - **When the server says no:** without a login, or with one it refuses (a revoked or expired token), *Abgleichen* opens a login sheet with the name filled in; *Anmelden und abgleichen* tries again and keeps the new login if it works. A refused password isn't tried again: libgit2 asks a second time, and the app answers that the server refused it.
-- **Plain messages** instead of git's: "will eine Anmeldung", "hat die Anmeldung abgelehnt", "erlaubt das diesem Konto nicht" (403: no write access), "kein Repository unter dieser Adresse" (404), and for an untrusted certificate what to do with a self-signed one (install it as a profile and trust it under Settings › General › About › Certificate Trust Settings).
-- **Certificates** are checked by SecureTransport against the device's trust store, as Safari does. A server with a certificate from a public authority (Let's Encrypt behind a reverse proxy, as Gitea is usually run) needs nothing. Trusting a self-signed certificate on first use, as SSH host keys were, is not built yet.
+- **Plain messages** instead of git's: "will eine Anmeldung", "hat die Anmeldung abgelehnt", "erlaubt das diesem Konto nicht" (403: no write access), "kein Repository unter dieser Adresse" (404).
+- **Certificates** are checked by SecureTransport against the device's trust store, as Safari does. A server with a certificate from a public authority (Let's Encrypt behind a reverse proxy, as Gitea is usually run) needs nothing. For any other, the writer decides, see [Certificates of private servers](#certificates-of-private-servers).
 - **A new address for the server:** touch and hold *Abgleichen* › *Serveradresse ändern …*, and a book that came over SSH gets the sheet at its next *Abgleichen*, with the same address over `https://` suggested. The app first fetches from the new address into `refs/zadur/peek/*`, keeps the address only if the book's history meets what's there (`MobileBook.changeServer`), deletes the look either way, and then syncs. Tried in the simulator with a book whose address was set to `ssh://` and the HTTP test server.
 - **iOS's Passwords app** isn't offered the token: the field is marked as a one-time code, the usual way to keep iOS from asking to save a password that the app keeps itself.
 - Tried in the simulator against the HTTPS test server: untrusted certificate, no login, wrong token (refused after one try), right token (loaded, kept); sync with the kept login (fetch and push); a token changed on the server (login sheet, new token, sent); a new book connected to an empty repository over HTTPS with the kept login. Not tried against a real Gitea or on a device.
+
+## Certificates of private servers
+
+Most private servers come with a certificate they made out themselves, and the device can't tell whose it is. Until 2026-12-18 such a server couldn't be reached, short of installing the certificate as a profile. Now Zadur asks, once (`ServerCertificate.swift` in ZadurKit, `CertificateViews.swift`):
+
+- **The sheet *Zertifikat prüfen*** opens when *Laden*, *Verbinden* or *Abgleichen* meets a certificate the device doesn't trust. It shows the SHA-256 fingerprint as openssl, browsers and the Mac's keychain show it, how to get the right one to compare, who made the certificate out and for which names, and in orange what doesn't fit: expired, not valid yet, for another name. *Diesem Zertifikat vertrauen* keeps it and goes on with what was asked for.
+- **Nothing goes to the server before that.** libgit2 asks about the certificate right after the TLS handshake, before the first request. Refused, the server gets neither the login nor any text.
+- **What's agreed to counts for that server only**, host and port, for every book on it. It's the certificate that counts then, not its date or the names in it: at home, servers are often reached by an IP address, and their certificates run out unnoticed.
+- **Renewed with the same key:** no question. Whoever answers with it holds the key, so it's the same server.
+- **Another certificate later on:** the sheet warns, and shows the old fingerprint as well.
+- **A server the device trusted by itself until now** (a public certificate, or an authority installed as a profile) that suddenly shows one it doesn't: a warning of its own, rather than the friendly words for a private server. The usual reason is the sign-in page of a hotel's Wi-Fi. For this the device remembers which servers it trusted by itself.
+- **Syncing by itself never asks.** The line below the contents says *Zertifikat prüfen*; a tap opens the sheet. With *Abbrechen* everything stays as it was, and the line goes on reminding.
+- ***Einstellungen › Server › Zertifikate*** lists what was agreed to, and takes it back.
+
+**An authority of one's own** (Caddy's `tls internal`, step-ca) makes out certificates for a short time, some for twelve hours, each with a new key. Agreeing to each would teach the writer to agree to anything. libgit2 hands over only the server's own certificate, not the authority's, so Zadur can't offer to trust that. The sheet suggests installing the authority's root certificate as a profile instead, as before; then the device trusts the server by itself.
+
+`CertificateTests` runs against a TLS server inside the test, with certificates made for it: what's sent before and after agreeing (nothing, then the login), renewed and changed certificates, expired and misnamed ones, and the open book. `ServerCertificateTests` (ZadurCore) compares the reading with openssl's, also with damaged certificates. To try it by hand: `make-certificate.sh --self-signed <folder>`, then `start-servers.sh`.
 
 ## Syncing by itself
 
@@ -141,7 +158,7 @@ Since 2026-12-18 the device syncs without being asked, by the Mac's rules (DESIG
 - **When the book is closed or the app is left:** send, including the snapshot of what isn't in a version yet. `beginBackgroundTask` asks iOS for the time; when that runs out, the sync is ended and done the next time.
 - **If there's nothing to send**, the server isn't asked. That includes the snapshot: the server lists its refs with their commits.
 
-**Nothing happens that the writer would have to know about.** No version is saved and nothing is merged by itself. New versions come in only if the main version (or the open experiment) is simply behind, everything written is in a version, and no sheet is open. Otherwise they wait, and a line below the contents says what there is to do: *Neues vom Server holen*, *Mit dem Server zusammenführen*, *Beim Server anmelden*, *Nicht alles abgeglichen*. A tap on it is *Abgleichen*, whose symbol changes too (on iPhone the line isn't in view while writing). Beside the word count stands "abgeglichen um 14:02" or "Server nicht erreichbar"; touching and holding *Abgleichen* shows the reason. No sync by itself opens a login, a question or a message, except to say how many versions came in.
+**Nothing happens that the writer would have to know about.** No version is saved and nothing is merged by itself. New versions come in only if the main version (or the open experiment) is simply behind, everything written is in a version, and no sheet is open. Otherwise they wait, and a line below the contents says what there is to do: *Neues vom Server holen*, *Mit dem Server zusammenführen*, *Beim Server anmelden*, *Zertifikat prüfen*, *Nicht alles abgeglichen*. A tap on it is *Abgleichen*, whose symbol changes too (on iPhone the line isn't in view while writing). Beside the word count stands "abgeglichen um 14:02" or "Server nicht erreichbar"; touching and holding *Abgleichen* shows the reason. No sync by itself opens a login, a question or a message, except to say how many versions came in.
 
 **It never holds up the writing.** The server is talked to on a queue and a repository handle of their own (`MobileBook.look`, `sendBeside`), so a version can be saved while a server doesn't answer. libgit2 waited 75 seconds for a server that isn't there, and without end for one that stops answering. Now it's 10 and 60 seconds, for *Abgleichen* too (`LibGit2.setTimeouts`; Swift can't call libgit2's option function, hence the small bridging header). Only bringing in locks the files, for a moment: the cursor leaves the text, the editor is asked once more for what was typed, and only then the files change. What the writer starts in that moment waits for it. *Abgleichen*, a new server address and copying the book end a sync that's going on by itself first; a backup waits for it.
 
@@ -322,6 +339,7 @@ Two things about iOS met on the way:
 | `ZadurMobile/Sources/AppModel+Book.swift`, `BookDetailsViews.swift` | The book's details, licence and book pages; changing the quotation marks |
 | `ZadurMobile/Sources/AppModel+Backup.swift`, `BackupViews.swift` | *Sichern unter …* and backups: the folder and its permission, making, listing and restoring |
 | `ZadurMobile/Sources/DetailsViews.swift` | A scene's and a chapter's details (title, status, summary, facts), read and written by `MobileBook.details` / `applyDetails` |
+| `ZadurMobile/Sources/CertificateViews.swift` | The sheet that asks about a server's certificate, and the list of those agreed to |
 | `ZadurMobile/Sources/QuietSync.swift` | Syncing by itself: when, what comes in, what waits for the writer, and how it shows |
 | `ZadurMobile/Sources/LibGit2Options.h` | The app's bridging header: libgit2's timeouts, which Swift can't set |
 | `ZadurMobile/Sources/ServerLogin.swift` | Logins for HTTPS servers in the keychain, one per server; the server's refusals as plain messages |

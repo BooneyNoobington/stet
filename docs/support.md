@@ -27,6 +27,9 @@ In der App „Dateien“ unter „Auf meinem iPhone › Zadur“, auf dem iPad u
 **Wie verbinde ich einen Server?**
 Lege auf dem Server ein leeres Repository an, ohne README. Bei Gitea geht das über „Neues Repository“. Tippe dann in Zadur bei deinem Buch auf „Mit Server verbinden“ und gib die Adresse des Repositorys ein, die mit `https://` beginnt. Du meldest dich mit deinem Benutzernamen und einem Zugangs-Token an. Das Token legst du in Gitea unter Einstellungen › Anwendungen an.
 
+**Zadur fragt nach dem Zertifikat meines Servers.**
+Am Zertifikat erkennt Zadur, dass wirklich dein Server antwortet. Viele private Server stellen es sich selbst aus, und das kann dein Gerät nicht von sich aus prüfen. Vergleiche dann einmal den Fingerabdruck, den Zadur zeigt, mit dem deines Servers. Betreut ihn jemand anders, frag dort danach. Stimmen beide überein, tippe auf „Diesem Zertifikat vertrauen“. Zadur fragt erst wieder, wenn sich der Server mit einem anderen Zertifikat ausweist. Hast du damit nicht gerechnet, brich ab: In einem WLAN mit Anmeldeseite, etwa im Hotel, musst du dich meist nur zuerst dort anmelden. Unter „Einstellungen › Server › Zertifikate“ nimmst du deine Zustimmung zurück.
+
 **Wann gleicht Zadur mit dem Server ab?**
 Von selbst, wenn du ein Buch öffnest oder schließt, nach dem Sichern und wenn du die App verlässt. Neben der Wörterzahl steht, wann das zuletzt geklappt hat. Muss etwas von dir kommen, steht es darüber, zum Beispiel „Neues vom Server holen“: Dann hast du hier Text, der noch in keiner Version steht, und Zadur wartet auf dich. Ist der Server nicht erreichbar, schreibst du einfach weiter, Zadur versucht es später noch einmal. In den Einstellungen kannst du „Von selbst abgleichen“ ausschalten.
 

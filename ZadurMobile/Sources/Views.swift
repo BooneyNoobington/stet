@@ -9,6 +9,7 @@ struct ZadurMobileApp: App {
     init() {
         let servers = DefaultsServerTrust()
         ServerTrust.store = servers
+        ServerCertificates.store = DefaultsServerCertificates()
         let model = AppModel()
         // Books from before this was recorded: their servers were set up here.
         if !servers.hasRecords { servers.begin(with: model.localBooks.flatMap(\.serverAddresses)) }
@@ -215,6 +216,7 @@ struct ServerSheet: View {
             }
             .interactiveDismissDisabled(model.busy)
             .onAppear { model.fillLogin() }
+            .certificateSheet()
         }
     }
 }
@@ -256,8 +258,7 @@ struct LoginSheet: View {
                 LoginFields(header: "Anmeldung bei \(request.server)", footer: LoginFields.tokenHint)
                 Section {
                     Button {
-                        let login = ServerLogin(name: model.loginName.trimmingCharacters(in: .whitespacesAndNewlines), password: model.loginPassword)
-                        Task { await model.sync(login: login) }
+                        Task { await model.sync(login: model.typedLogin) }
                     } label: {
                         Label("Anmelden und abgleichen", systemImage: "arrow.triangle.2.circlepath")
                     }
@@ -271,6 +272,7 @@ struct LoginSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { model.loginRequest = nil }.disabled(model.busy) }
             }
             .interactiveDismissDisabled(model.busy)
+            .certificateSheet()
         }
     }
 }
@@ -649,7 +651,8 @@ struct BookView: View {
         }
         .sheet(isPresented: $asksForAuthor) { AuthorSheet() }
         .sheet(item: $model.serverTask) { ServerSheet(task: $0) }
-        .sheet(item: $model.loginRequest) { LoginSheet(request: $0) }
+        .sheet(item: $model.loginRequest, onDismiss: { model.leaveToTheLine() }) { LoginSheet(request: $0) }
+        .certificateSheet(active: model.serverTask == nil && model.loginRequest == nil)
         .fullScreenCover(isPresented: Binding(get: { model.openMerge != nil }, set: { _ in })) { MergeView() }
         .sheet(isPresented: $showsVersions) { VersionsSheet { showsVersions = false } }
         .sheet(isPresented: $showsBookDetails) { BookDetailsSheet() }

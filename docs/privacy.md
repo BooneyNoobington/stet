@@ -14,7 +14,7 @@ Zadur selbst legt Backups nur an, wenn du auf „Jetzt sichern“ tippst oder si
 
 Verbindest du ein Buch mit einem Server, schickt Zadur das Buch nur an diesen Server, dessen Adresse du selbst eingibst. Wer diesen Server betreibt, kann die Bücher dort lesen.
 
-Zadur gleicht ein solches Buch von selbst ab: wenn du es öffnest oder schließt, nach dem Sichern und wenn du die App verlässt. Dabei geht auch Text auf den Server, den du noch nicht als Version gesichert hast. In den Einstellungen kannst du das unter „Von selbst abgleichen“ ausschalten. Nennt ein Buch einen Server, den dein Gerät noch nicht kennt, fragt Zadur dich vor dem ersten Abgleichen.
+Zadur gleicht ein solches Buch von selbst ab: wenn du es öffnest oder schließt, nach dem Sichern und wenn du die App verlässt. Dabei geht auch Text auf den Server, den du noch nicht als Version gesichert hast. In den Einstellungen kannst du das unter „Von selbst abgleichen“ ausschalten. Nennt ein Buch einen Server, den dein Gerät noch nicht kennt, fragt Zadur dich vor dem ersten Abgleichen. Es fragt auch, wenn dein Gerät dem Zertifikat des Servers nicht vertraut. Bis du zustimmst, bekommt der Server weder Text noch Passwort.
 
 Mit jeder Version speichert Zadur den Namen und die E-Mail-Adresse, die du unter „Wer schreibt“ angibst. Sie stehen im Buch und reisen mit ihm auf den Server. So sieht jeder, der das Buch bekommt, wer welche Version gesichert hat.
 

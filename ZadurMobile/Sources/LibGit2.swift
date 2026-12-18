@@ -93,8 +93,8 @@ final class RemoteContext {
     private var passwordsGiven = 0
     /// Set when the server wants a name and password this device hasn't got, or refused them.
     private(set) var loginProblem: LoginError.Problem?
-    /// The host whose TLS certificate this device doesn't trust.
-    private(set) var untrustedHost: String?
+    /// The server's TLS certificate, if neither this device nor the writer trusts it.
+    private(set) var untrusted: UntrustedCertificate?
     private(set) var failure: String?
     private(set) var rejectedRefs: [String] = []
     private(set) var receivedObjects = 0
@@ -165,11 +165,36 @@ final class RemoteContext {
         return GIT_PASSTHROUGH.rawValue
     }
 
-    /// TLS: SecureTransport has checked the chain against the device's trust store.
+    /// TLS: SecureTransport has checked the chain and the name against the device's trust store
+    /// (`valid`). If it doesn't trust the certificate, the writer may have (`ServerCertificates`).
+    /// Called before anything is sent: refused here, the server gets neither login nor text.
     private func checkCertificate(_ cert: UnsafeMutablePointer<git_cert>, valid: Bool, host: String) -> Int32 {
-        if valid { return 0 }
-        untrustedHost = host
+        let server = serverName(of: host)
+        if valid {
+            ServerCertificates.trustedByDevice(for: server)
+            return 0
+        }
+        guard cert.pointee.cert_type == GIT_CERT_X509 else { return GIT_ECERTIFICATE.rawValue }
+        let x509 = UnsafeMutableRawPointer(cert).assumingMemoryBound(to: git_cert_x509.self).pointee
+        guard let data = x509.data, let certificate = ServerCertificate(der: Data(bytes: data, count: x509.len)) else {
+            failure = "Das Zertifikat von \(server) lässt sich nicht lesen."
+            return GIT_ECERTIFICATE.rawValue
+        }
+        switch ServerCertificates.check(certificate, for: server) {
+        case .fine: return 0
+        case .unknown: untrusted = UntrustedCertificate(server: server, host: host, certificate: certificate, change: nil)
+        case .changed(let before): untrusted = UntrustedCertificate(server: server, host: host, certificate: certificate, change: .init(before: before))
+        }
         return GIT_ECERTIFICATE.rawValue
+    }
+
+    /// `host` with the address's port, unless it's the usual one; alone, if the server passed
+    /// the device on to another host.
+    private func serverName(of host: String) -> String {
+        let brackets = CharacterSet(charactersIn: "[]")
+        guard let server = address.flatMap(ServerLogins.server(of:)),
+              server.host.trimmingCharacters(in: brackets) == host.lowercased().trimmingCharacters(in: brackets) else { return host.lowercased() }
+        return server.name
     }
 
     func check(_ code: Int32, _ operation: String) throws {
@@ -179,7 +204,7 @@ final class RemoteContext {
         if let loginProblem {
             throw LoginError(problem: loginProblem, server: address.flatMap(ServerLogins.server(of:))?.name ?? "Der Server")
         }
-        if let untrustedHost { throw UntrustedCertificate(host: untrustedHost) }
+        if let untrusted { throw untrusted }
         let last = git_error_last().flatMap { $0.pointee.message.map { String(cString: $0) } } ?? ""
         let server = address.flatMap(ServerLogins.server(of:))?.name ?? "Der Server"
         if last.contains("status code: 403") { throw ServerRefusal.forbidden(server: server) }

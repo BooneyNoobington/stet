@@ -20,8 +20,21 @@ enum ServerState: Equatable {
     case needsLogin
     /// The book names a server nobody has agreed to on this device.
     case untrusted
+    /// The server's certificate isn't one this device or the writer trusts.
+    case untrustedCertificate(String)
     case unreachable(String)
     case problem(String)
+
+    /// After a sync that didn't go through.
+    init(_ error: Error) {
+        let reason = error.localizedDescription
+        self = switch error {
+        case is LoginError: .needsLogin
+        case is UntrustedCertificate: .untrustedCertificate(reason)
+        case is ServerUnreachable: .unreachable(reason)
+        default: .problem(reason)
+        }
+    }
 }
 
 /// Does what's to sync one after the other, whichever book is open by then.
@@ -179,14 +192,9 @@ extension AppModel {
             if let news = Self.news(arrival), !busy { say(news) }
         } catch is CancellationError {
             show(book.lastContact.map(ServerState.done) ?? .unknown)
-        } catch is LoginError {
-            show(.needsLogin)
-        } catch let error as ServerUnreachable {
-            record("Server nicht erreichbar: \(error.detail)")
-            show(.unreachable(error.localizedDescription))
         } catch {
-            record("Nicht von selbst abgeglichen: \(error.localizedDescription)")
-            show(.problem(error.localizedDescription))
+            record("Nicht von selbst abgeglichen: \((error as? ServerUnreachable)?.detail ?? error.localizedDescription)")
+            show(ServerState(error))
         }
     }
 
@@ -249,6 +257,7 @@ extension AppModel {
         case .needsMerge: ("Mit dem Server zusammenführen", "arrow.triangle.merge")
         case .needsLogin: ("Beim Server anmelden", "person.crop.circle.badge.exclamationmark")
         case .untrusted: ("Server bestätigen", "questionmark.circle")
+        case .untrustedCertificate: ("Zertifikat prüfen", "lock.trianglebadge.exclamationmark")
         case .problem: ("Nicht alles abgeglichen", "exclamationmark.triangle")
         default: nil
         }
@@ -264,7 +273,7 @@ extension AppModel {
         case .needsMerge: "Hier und auf dem Server gibt es neue Versionen."
         case .needsLogin: "Der Server will eine Anmeldung."
         case .untrusted: "Dieses \(Self.deviceName) kennt den Server noch nicht."
-        case .unreachable(let reason), .problem(let reason): reason
+        case .untrustedCertificate(let reason), .unreachable(let reason), .problem(let reason): reason
         }
     }
 

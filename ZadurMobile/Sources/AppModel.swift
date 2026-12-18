@@ -117,6 +117,10 @@ final class AppModel {
     @ObservationIgnored private var loginFilledFor: ServerLogins.Server?
     /// The server refused to sync without a (new) login: the login sheet, while it is open.
     var loginRequest: LoginRequest?
+    /// The server's certificate isn't one this device trusts: the sheet that shows it and asks.
+    var untrustedCertificate: UntrustedCertificate?
+    /// The writer has just agreed to it: go on as soon as the sheet is gone.
+    @ObservationIgnored private var agreedToCertificate = false
     /// Who writes on this device; in every version made here.
     var authorName: String {
         didSet {
@@ -459,7 +463,7 @@ final class AppModel {
     /// The login typed in the server sheet, for an HTTPS address.
     private var sheetLogin: ServerLogin? {
         guard ServerLogins.server(of: address) != nil, !loginPassword.isEmpty else { return nil }
-        return ServerLogin(name: loginName.trimmingCharacters(in: .whitespacesAndNewlines), password: loginPassword)
+        return typedLogin
     }
 
     /// Fills the sheet's login from the keychain when the address names a server this device
@@ -533,6 +537,7 @@ final class AppModel {
         } catch {
             status = error.localizedDescription
             isProblem = true
+            untrustedCertificate = error as? UntrustedCertificate
             record("\(label) fehlgeschlagen: \(error.localizedDescription)")
         }
     }
@@ -1601,12 +1606,9 @@ final class AppModel {
                 result = try await quiet.alone(cancelling: true) {
                     try await book.sync(author: author, activeMinutes: minutes, credentials: credentials)
                 }
-            } catch let error as LoginError {
-                serverState = .needsLogin
-                askForLogin(at: address, error.problem, given: login)
-                throw error
             } catch {
-                serverState = error is ServerUnreachable ? .unreachable(error.localizedDescription) : .problem(error.localizedDescription)
+                serverState = ServerState(error)
+                if let error = error as? LoginError { askForLogin(at: address, error.problem, given: login) }
                 throw error
             }
             serverState = .done(Date())
@@ -1646,6 +1648,39 @@ final class AppModel {
         unknownServer = nil
         for address in book?.serverAddresses ?? [] { ServerTrust.store.trust(address) }
         await sync()
+    }
+
+    /// The writer trusts the certificate in the sheet, for this server.
+    func trustCertificate() {
+        guard let untrusted = untrustedCertificate else { return }
+        ServerCertificates.agree(to: untrusted.certificate, for: untrusted.server)
+        record("Zertifikat von \(untrusted.server) angenommen: \(untrusted.certificate.fingerprint)")
+        agreedToCertificate = true
+        untrustedCertificate = nil
+    }
+
+    /// The sheet with the certificate is gone: once the writer agreed, what it was about is
+    /// tried again (it may need another sheet, for the login).
+    func certificateSheetClosed() async {
+        guard agreedToCertificate else { return leaveToTheLine() }
+        agreedToCertificate = false
+        switch serverTask {
+        case .load: await loadBook()
+        case .connect: await connect()
+        case .changeAddress: await changeServer()
+        case nil: await sync(login: loginRequest == nil ? nil : typedLogin)
+        }
+    }
+
+    /// The writer closed a sheet without doing what it asked for. The line below the contents
+    /// goes on reminding, so the message may go: on iPhone it covers that line.
+    func leaveToTheLine() {
+        if serverTask == nil, loginRequest == nil, isProblem, serverTaskNote != nil { say(status) }
+    }
+
+    /// What's in the fields for the login, in either sheet.
+    var typedLogin: ServerLogin {
+        ServerLogin(name: loginName.trimmingCharacters(in: .whitespacesAndNewlines), password: loginPassword)
     }
 
     /// Opens the login sheet, with the name this device knows for that server.
@@ -1709,7 +1744,7 @@ final class AppModel {
             do {
                 _ = try await quiet.alone(cancelling: true) { try await book.push(credentials: credentials) }
             } catch {
-                serverState = error is ServerUnreachable ? .unreachable(error.localizedDescription) : .problem(error.localizedDescription)
+                serverState = ServerState(error)
                 throw NotSent(reason: error)
             }
             serverState = .done(Date())
