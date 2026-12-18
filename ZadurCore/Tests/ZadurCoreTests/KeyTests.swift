@@ -18,15 +18,15 @@ final class KeyTests: TempDirTestCase {
     }
 
     func testCreateUseAndRemoveABookKey() async throws {
-        let book = try await Book.create(at: temp.appendingPathComponent("Schlüssel.crea"), title: "Schnee im September", author: "Test")
+        let book = try await Book.create(at: temp.appendingPathComponent("Schlüssel.crea"), title: "Der Leuchtturm im Nebel", author: "Test")
         let none = await book.zadurKey()
         XCTAssertNil(none)
 
         let key = try await book.createZadurKey()
         XCTAssertTrue(key.publicKey.hasPrefix("ssh-ed25519 "))
-        XCTAssertTrue(key.publicKey.contains("Zadur – Schnee im September"))
+        XCTAssertTrue(key.publicKey.contains("Zadur – Der Leuchtturm im Nebel"))
         XCTAssertTrue(key.fingerprint.hasPrefix("SHA256:"))
-        XCTAssertTrue(key.privateKeyURL.lastPathComponent.hasPrefix("Schnee-im-September-"))
+        XCTAssertTrue(key.privateKeyURL.lastPathComponent.hasPrefix("Der-Leuchtturm-im-Nebel-"))
 
         // Only the user can read it, and it lives outside the book.
         let mode = try FileManager.default.attributesOfItem(atPath: key.privateKeyURL.path)[.posixPermissions] as? Int

@@ -131,6 +131,7 @@ extension AppModel {
     func versionSaved() {
         noteUnsigned()
         stamp(daily: true)
+        Task { await backUpIfDue() }
     }
 
     func milestoneSet() {

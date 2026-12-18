@@ -45,6 +45,21 @@ final class MobileBook {
         }
     }
 
+    /// "Sichern unter …", as the Mac's `Book.copy`: the whole book in another place, with every
+    /// version, experiment, milestone, note and snapshot. Without `keepServer` the copy forgets
+    /// the server. Runs on the app's git queue, so nothing changes the book meanwhile.
+    static func copy(_ source: URL, to destination: URL, keepServer: Bool) throws {
+        let steps = BookCopy(of: source, to: destination)
+        defer { steps.cleanUp() }
+        try steps.begin()
+        do {
+            let repository = try GitRepository.open(steps.staging)
+            if let problem = repository.integrityProblem() { throw CopyError.damaged(problem) }
+            if !keepServer, repository.originAddress != nil { try repository.removeServer() }
+        }
+        try steps.finish()
+    }
+
     private static func readManifest(_ url: URL) throws -> Manifest {
         let data = try Data(contentsOf: url.appendingPathComponent(Manifest.fileName))
         return try Manifest.parse(String(decoding: data, as: UTF8.self))

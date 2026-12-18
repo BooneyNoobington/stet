@@ -125,6 +125,10 @@ struct LibraryView: View {
         case .book(let book):
             VStack(alignment: .leading, spacing: 2) {
                 Text(book.title).font(.footnote.weight(.medium)).lineLimit(2)
+                if model.localBooks.contains(where: { $0.url != book.url && $0.title == book.title }) {
+                    // Two books with one title, such as a copy: the folder tells them apart.
+                    Text(book.name).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                }
                 if !book.hasServer {
                     Text("Nur auf diesem \(AppModel.deviceName)").font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 } else if let author = book.authors.first {
@@ -191,6 +195,8 @@ struct SettingsSheet: View {
                 }
 
                 TextSizeSection()
+
+                RestoreSection { dismiss() }
 
                 AboutSection()
 

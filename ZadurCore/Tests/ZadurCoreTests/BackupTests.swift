@@ -74,6 +74,45 @@ final class BackupTests: TempDirTestCase {
         XCTAssertEqual(Backup.list(in: folder, for: other).count, 1, "another book's backups stay")
     }
 
+    /// A copy ("Sichern unter …") keeps the book's title. Its backups mustn't push out the original's.
+    func testACopysBackupsAreItsOwn() async throws {
+        let book = try await makeBook()
+        let copy = try Book(url: try await book.copy(to: temp.appendingPathComponent("Buecher/Der Leuchtturm Kopie.crea"), keepServer: false))
+        XCTAssertEqual(copy.manifest.title, book.manifest.title)
+        let folder = temp.appendingPathComponent("Backups")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let day = { (number: Int) in Date(timeIntervalSince1970: 1_795_000_000 + Double(number) * 86_400) }
+        for number in 0..<2 { try await Backup.create(book, in: folder, date: day(number)) }
+        // From before the copy's name was in the file's: called like the original's.
+        let older = try await Backup.create(copy, to: folder.appendingPathComponent(Backup.fileName(for: book, date: day(2))))
+        for number in 3..<6 { try await Backup.create(copy, in: folder, date: day(number)) }
+
+        XCTAssertEqual(Backup.list(in: folder, for: book).map(\.date), [day(1), day(0)].map(minute))
+        let copies = Backup.list(in: folder, for: copy)
+        XCTAssertEqual(copies.map(\.date), [day(5), day(4), day(3), day(2)].map(minute))
+        XCTAssertEqual(copies.last?.url.lastPathComponent, older.lastPathComponent)
+        XCTAssertTrue(copies[0].url.lastPathComponent.hasPrefix("Der Leuchtturm (Der Leuchtturm Kopie) – Backup "), copies[0].url.lastPathComponent)
+
+        XCTAssertEqual(try Backup.rotate(in: folder, for: copy, keep: 1).count, 3)
+        XCTAssertEqual(try Backup.rotate(in: folder, for: book, keep: 10), [])
+        XCTAssertEqual(Backup.list(in: folder, for: book).count, 2, "the original's are all still there")
+        XCTAssertEqual(Backup.list(in: folder, for: copy).count, 1)
+    }
+
+    /// File names have the minute.
+    private func minute(_ date: Date) -> Date { Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 60).rounded(.down) * 60) }
+
+    func testOnlyAForeignFolderNameIsInTheFilesName() {
+        let name = { (title: String, folder: String) in
+            String(Backup.fileName(title: title, book: URL(fileURLWithPath: "/b/\(folder).crea")).prefix { $0 != "–" })
+        }
+        XCTAssertEqual(name("Der Leuchtturm im Nebel", "Der Leuchtturm im Nebel"), "Der Leuchtturm im Nebel ")
+        XCTAssertEqual(name("Der Leuchtturm im Nebel", "der-leuchtturm-im-nebel"), "Der Leuchtturm im Nebel ", "as a server names it")
+        XCTAssertEqual(name("Der Leuchtturm im Nebel", "Der Leuchtturm im Nebel Kopie"), "Der Leuchtturm im Nebel (Der Leuchtturm im Nebel Kopie) ")
+        XCTAssertEqual(name("", "Entwurf"), "Entwurf ")
+        XCTAssertEqual(name("Mit/ohne: ihn", "Mit-ohne- ihn"), "Mit-ohne- ihn ")
+    }
+
     func testDamagedAndMissing() async throws {
         let book = try await makeBook()
         do {

@@ -150,6 +150,13 @@ final class AppModel {
     /// Find and replace in the whole book.
     let find = BookFind()
 
+    /// How backups are made, for every book on this device.
+    var backupSettings = BackupSettings.stored { didSet { backupSettings.store() } }
+    /// The open book's backups, newest first (`listBackups`).
+    var backups: [Backup.Info] = []
+    var isBackingUp = false
+    var backupProblem: String?
+
     /// "Anführungszeichen angleichen", asked before it changes the book's texts.
     var quoteConversion: QuoteConversion?
 
@@ -306,6 +313,7 @@ final class AppModel {
         authorEmail = UserDefaults.standard.string(forKey: "authorEmail") ?? ""
         try? FileManager.default.createDirectory(at: Self.booksFolder, withIntermediateDirectories: true)
         Self.removeSSHLeftovers()
+        Self.removeUnfinishedCopies()
         refreshLocalBooks()
         find.model = self
         DeviceSigning.onFailure = { [weak self] reason in Task { @MainActor in self?.signingProblem = reason } }
@@ -319,6 +327,14 @@ final class AppModel {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         for leftover in [documents.appendingPathComponent("zadur-mobile.pub"), support.appendingPathComponent("known_hosts.json")] {
             try? FileManager.default.removeItem(at: leftover)
+        }
+    }
+
+    /// What's left if the app ended in the middle of "Sichern unter" (`BookCopy.staging`).
+    private static func removeUnfinishedCopies() {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: booksFolder.path)) ?? []
+        where name.hasPrefix(".") && name.contains(".crea.zadur-") {
+            try? FileManager.default.removeItem(at: booksFolder.appendingPathComponent(name))
         }
     }
 
@@ -557,7 +573,7 @@ final class AppModel {
     func createBook(title: String) async {
         await perform("Anlegen") {
             let title = title.trimmingCharacters(in: .whitespacesAndNewlines), author = author
-            let location = Self.freeLocation(for: Self.folderName(for: title), in: Self.booksFolder)
+            let location = Self.freeLocation(for: Self.folderName(for: title) + ".crea", in: Self.booksFolder)
             let book = try await timed("Buch anlegen") { try MobileBook.create(at: location, title: title.isEmpty ? "Neues Buch" : title, author: author) }
             refreshLocalBooks()
             try await show(book)
@@ -666,6 +682,7 @@ final class AppModel {
         status = ""
         openMerge = nil
         quoteConversion = nil
+        backups = []
         versionSheet = nil
         experiments = []
         milestones = []
@@ -707,7 +724,10 @@ final class AppModel {
         revision += 1
         if let id = selectedSceneID, !book.hasText(id) { selectedSceneID = nil }
         await refreshVersions()
-        Task { await loadProofInfo(opened: opened) }
+        Task {
+            await loadProofInfo(opened: opened)
+            if opened { await backUpIfDue() }
+        }
         find.textChanged()
         record("\(book.title): \(contents.totalWords) Wörter, \(contents.chapters.count) Kapitel")
     }

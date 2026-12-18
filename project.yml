@@ -236,16 +236,19 @@ targets:
         PRODUCT_NAME: ZadurMobile
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
-        # What can't be generated (the timestamp services' http addresses); Xcode joins the two.
+        # What can't be generated (the timestamp services' http addresses, the folder in Files);
+        # Xcode joins the two.
         INFOPLIST_FILE: ZadurMobile/Info.plist
+        # The app speaks German: dates too, and the buttons iOS labels itself.
+        DEVELOPMENT_LANGUAGE: de
         INFOPLIST_KEY_CFBundleDisplayName: Zadur
         ASSETCATALOG_COMPILER_APPICON_NAME: ZadurPlain
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        # The books (working copies) show in the Files app, under "On My iPad › Zadur".
-        INFOPLIST_KEY_UIFileSharingEnabled: YES
+        # The books (working copies) and backups show in the Files app, under "On My iPad › Zadur".
+        # It takes UIFileSharingEnabled too, which Xcode doesn't generate: it's in the Info.plist.
         INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
         # Shown when iOS asks whether the app may reach a server in the home network.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Damit Zadur deine Bücher mit deinem Server abgleichen kann, wenn er in deinem Netzwerk steht."

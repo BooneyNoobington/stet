@@ -21,6 +21,9 @@ Nein. Tippe auf „Neues Buch …“ und schreib los. Jede Version, die du mit �
 **Wo liegen meine Bücher?**
 In der App „Dateien“ unter „Auf meinem iPhone › Zadur“, auf dem iPad unter „Auf meinem iPad › Zadur“. Das Backup deines Geräts sichert sie mit. Ein Buch ohne Server gibt es nur auf diesem Gerät. Löschst du Zadur, ist es weg.
 
+**Wie sichere ich meine Bücher?**
+Öffne das Buch, tippe auf seinen Titel und dann auf „Kopie und Backups › Backups …“. Wähle einen Ordner, der nicht nur auf diesem Gerät liegt, zum Beispiel in iCloud Drive. Schalte „Einmal am Tag von selbst“ ein, dann legt Zadur dort jeden Tag, an dem du schreibst, eine ZIP-Datei mit dem ganzen Buch ab. Zurück holst du ein Buch in den Einstellungen der Bücherliste mit „Backup wiederherstellen …“. Das geht auch mit Backups vom Mac.
+
 **Wie verbinde ich einen Server?**
 Lege auf dem Server ein leeres Repository an, ohne README. Bei Gitea geht das über „Neues Repository“. Tippe dann in Zadur bei deinem Buch auf „Mit Server verbinden“ und gib die Adresse des Repositorys ein, die mit `https://` beginnt. Du meldest dich mit deinem Benutzernamen und einem Zugangs-Token an. Das Token legst du in Gitea unter Einstellungen › Anwendungen an.
 

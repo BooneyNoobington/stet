@@ -5,6 +5,9 @@
      and what they're sent is a checksum. -->
 <plist version="1.0">
 <dict>
+	<!-- Shows the books and backups in the Files app, under "On My iPad › Zadur". -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSExceptionDomains</key>

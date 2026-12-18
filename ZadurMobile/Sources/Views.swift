@@ -398,6 +398,8 @@ struct BookView: View {
     @State private var showsTimeline = false
     @State private var showsProofs = false
     @State private var showsSpelling = false
+    @State private var showsSaveCopy = false
+    @State private var showsBackups = false
     @State private var asksForAuthor = false
     @State private var deleting: SceneRow?
     /// The contents beside the text, also upright (`.automatic` would hide them there).
@@ -487,6 +489,13 @@ struct BookView: View {
                     Button("Zeitleiste", systemImage: "calendar") { showsTimeline = true }
                     Button("Rechtschreibung", systemImage: "textformat.abc") { showsSpelling = true }
                     Button("Nachweise", systemImage: "checkmark.seal") { showsProofs = true }
+                    // Together in one line: the menu is only so high, and what's below its edge
+                    // isn't found.
+                    Menu("Kopie und Backups", systemImage: "archivebox") {
+                        Button("Sichern unter …", systemImage: "plus.square.on.square") { showsSaveCopy = true }
+                        Button("Backups …", systemImage: "archivebox") { showsBackups = true }
+                    }
+                    .menuOrder(.fixed)
                 }
                 VersionMenuItems()
             }
@@ -596,6 +605,8 @@ struct BookView: View {
         .sheet(isPresented: $showsTimeline) { TimelineSheet { showsTimeline = false } }
         .sheet(isPresented: $showsProofs) { ProofSheet() }
         .sheet(isPresented: $showsSpelling) { SpellingSheet() }
+        .sheet(isPresented: $showsSaveCopy) { SaveCopySheet() }
+        .sheet(isPresented: $showsBackups) { BackupSheet() }
         .sheet(item: $model.versionSheet) { VersionSheetView(sheet: $0) }
         .sheet(isPresented: $model.showsWiki) { WikiSheet() }
         .sheet(isPresented: $model.showsComments) { CommentsSheet() }

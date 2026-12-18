@@ -6,7 +6,8 @@ import Foundation
 /// entry that is really `~/.ssh/id_rsa`), devices, and encrypted entries (unzip would wait for
 /// a password).
 ///
-/// The names are read straight from the ZIP's central directory, which is what unzip extracts by.
+/// The names are read straight from the ZIP's central directory, which is what unzip and
+/// `ZipArchive` extract by.
 public enum ZipCheck {
     public enum Problem: Error, LocalizedError, Equatable {
         case notAZip(URL)
@@ -24,9 +25,18 @@ public enum ZipCheck {
 
     struct Entry: Equatable {
         var name: String
+        /// The name as it's written in the file.
+        var nameBytes: [UInt8]
         /// Unix file mode, if the ZIP was made on a Unix system (macOS included).
         var mode: UInt32?
         var encrypted: Bool
+        /// 0: stored, 8: deflated.
+        var method: UInt16
+        var checksum: UInt32
+        var compressedSize: UInt64
+        var size: UInt64
+        /// Where its own header starts.
+        var offset: UInt64
     }
 
     /// Throws if anything in `zip` shouldn't be unpacked.
@@ -84,10 +94,33 @@ public enum ZipCheck {
             let commentLength = Int(directory.u16(at + 32))
             guard at + 46 + nameLength <= directory.count else { throw Problem.notAZip(zip) }
             let nameBytes = directory[(at + 46)..<(at + 46 + nameLength)]
+            var compressedSize = UInt64(directory.u32(at + 20)), entrySize = UInt64(directory.u32(at + 24)), offset = UInt64(directory.u32(at + 42))
+            if compressedSize == 0xFFFF_FFFF || entrySize == 0xFFFF_FFFF || offset == 0xFFFF_FFFF {
+                // ZIP64: those that didn't fit are in the extra field 1, in this order.
+                var extra = at + 46 + nameLength
+                let end = min(extra + extraLength, directory.count)
+                while extra + 4 <= end, directory.u16(extra) != 1 { extra += 4 + Int(directory.u16(extra + 2)) }
+                extra += 4
+                func next(_ value: inout UInt64) throws {
+                    guard value == 0xFFFF_FFFF else { return }
+                    guard extra + 8 <= end else { throw Problem.notAZip(zip) }
+                    value = directory.u64(extra)
+                    extra += 8
+                }
+                try next(&entrySize)
+                try next(&compressedSize)
+                try next(&offset)
+            }
             entries.append(Entry(
                 name: nameBytes.contains(0) ? "\u{0}" : String(decoding: nameBytes, as: UTF8.self),
+                nameBytes: Array(nameBytes),
                 mode: madeOn == 3 || madeOn == 19 ? directory.u32(at + 38) >> 16 : nil,  // Unix, OS X
-                encrypted: directory.u16(at + 8) & 1 != 0
+                encrypted: directory.u16(at + 8) & 1 != 0,
+                method: directory.u16(at + 10),
+                checksum: directory.u32(at + 16),
+                compressedSize: compressedSize,
+                size: entrySize,
+                offset: offset
             ))
             at += 46 + nameLength + extraLength + commentLength
         }
@@ -95,7 +128,7 @@ public enum ZipCheck {
     }
 }
 
-private extension Array where Element == UInt8 {
+extension Array where Element == UInt8 {
     func u16(_ i: Int) -> UInt16 { UInt16(self[i]) | UInt16(self[i + 1]) << 8 }
     func u32(_ i: Int) -> UInt32 { UInt32(u16(i)) | UInt32(u16(i + 2)) << 16 }
     func u64(_ i: Int) -> UInt64 { UInt64(u32(i)) | UInt64(u32(i + 4)) << 32 }

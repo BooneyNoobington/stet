@@ -372,13 +372,14 @@ Tools: Zadur's own copies of Pandoc and Typst (loaded on demand, see §2), other
 
 ## 12. Backup
 
-A backup is **one ZIP file** of the whole package: history, experiments, milestones, export marks, feedback with attachments, and also unsaved text on disk. Per-device state (`.local/`) is left out. Name: `<Titel> – Backup 2026-11-20 1430.crea.zip`; unzipped it is `<Titel>.crea`, ready to open.
+A backup is **one ZIP file** of the whole package: history, experiments, milestones, export marks, feedback with attachments, and also unsaved text on disk. Per-device state (`.local/`) is left out. Name: `<Titel> – Backup 2026-11-20 1430.crea.zip`; unzipped it is the book's folder, ready to open. If that folder is called something other than the book, as a copy is (*Sichern unter* keeps the title), its name is there too: `<Titel> (<Ordner>) – Backup …`.
 
 - **Written safely**: `/usr/bin/zip` into a temporary folder, checked with `unzip -t`, then moved into the target in one step. A half-written backup never appears there, which matters for synced folders.
 - **A single file is fine for sync services.** Unlike a live book, a backup may sit in Nextcloud, iCloud or Dropbox, or on an external drive.
 - **Backup sichern … (⌥⌘B)** writes a backup to a file of the writer's choice.
 - **Backup wiederherstellen …** unpacks a backup into a chosen folder and opens it. A book of the same name stays untouched (the restored one is called "… (wiederhergestellt)"); the archive is checked first, for damage and for anything that would land outside the book or point elsewhere (§15).
-- **Automatic backups** (Inspector ▸ Buch ▸ Backups, or Ablage ▸ Backups einstellen …) are per book and per Mac (`.local/zadur-state.json`). They run at most once every 20 hours, on opening or after ⌘S, into a chosen folder (default `~/Documents/Zadur-Backups`), and keep the newest N of this book (other books' backups in the same folder are not touched). If the folder is unavailable, e.g. a drive is unplugged, the inspector shows a quiet hint instead of an error dialog.
+- **Automatic backups** (Inspector ▸ Buch ▸ Backups, or Ablage ▸ Backups einstellen …) are per book and per Mac (`.local/zadur-state.json`). They run at most once every 20 hours, on opening or after ⌘S, into a chosen folder (default `~/Documents/Zadur-Backups`), and keep the newest N of this book. Other books' backups in the same folder are not touched, not even those of a book with the same title: for a file named after the title alone, the folder inside it says whose it is (`Backup.list`, since 2026-12-18; before that, a copy's backups pushed out its original's). Two books whose folders *and* titles are the same, such as one book on a Mac and an iPad, count as one. If the folder is unavailable, e.g. a drive is unplugged, the inspector shows a quiet hint instead of an error dialog.
+- **On the iPad** (since 2026-12-18), the names, the list, the rotation and the checks are the same (`Backup` in ZadurKit). iOS has no `zip` and `unzip`, so `ZipArchive` writes and reads the ZIP with the system's zlib: plain ZIP, ZIP64 for more than 65,535 files, git's objects stored as they are. Each side reads what the other wrote, and damage is noticed or harmless wherever it is (`ZipArchiveTests`): besides the checksums, each name is compared with its second copy in the file, as `unzip` does.
 - The server and Time Machine are further backups.
 
 ## 12a. Import
@@ -481,9 +482,10 @@ creative_writing_app/
 ├── ZadurCore/      Swift package, UI-free and unit-tested, with two libraries:
 │   ├── ZadurKit    for the Mac and Zadur mobile: Crea format, manifest, scenes, word diff,
 │   │               merge rules, wiki model, comments, spelling rules, covers, licences,
-│   │               versions behind the git engine, signatures, timestamps, proofs
+│   │               versions behind the git engine, signatures, timestamps, proofs,
+│   │               search, the list of unknown words, ZIPs, copies and backups
 │   └── ZadurCore   the Mac's, re-exports ZadurKit: books with the git program, history, sync,
-│                   export, import, signing, backups, sync-location and health checks
+│                   export, import, signing, sync-location and health checks
 ├── Zadur/          macOS app: SwiftUI shell + WKWebView hosting editor/dist (Xcode project via XcodeGen)
 └── ZadurMobile/    iPad/iPhone app: SwiftUI + libgit2 + ZadurKit (docs/mobile-spike.md)
 ```
@@ -501,7 +503,7 @@ The parts of `Book` that work with versions move to ZadurKit's `BookVersions`, w
 3. Experiments and milestones: **done** (2026-12-17). `Experiment`, `Milestone` and `BookVersions`' experiments (start, switch, shelve, unshelve, what one changed, which scenes to copy), milestones, and the rules for syncing experiments (`integrateExperiments`, `pushSpecs`) are in ZadurKit (`Experiments.swift`); the adoption's message is `VersionMessage.adopted`, a sync's merge `VersionMessage.merged`. Adopting stays each app's own: the Mac merges in the working tree with the git program, the device in memory (`BookMerge`, the same as for a sync) and asks on the same screen. An experiment counts as adopted when it has nothing the main version lacks and the main version has gone on, so a fresh one doesn't.
 4. Signing and timestamps: **done** (2026-12-18). Receipts, stamps and what is still to be fetched (`BookStamps`), timestamp requests and replies, the checks of signatures (`SignatureInfo`), the book's known keys (`BookSigners`) and the proofs are in ZadurKit. Making a signature stays each app's own: the git program with its keys on the Mac, CryptoKit on the device (§14).
 
-That was the planned order. More moves over when Zadur mobile needs it, the feedback inbox next.
+That was the planned order. Since then, as Zadur mobile needed it (2026-12-18): changing a book's quotation marks (`QuoteConversion`), find and replace (`BookSearch`, `TextExcerpt`), the list of unknown words (`SpellingReview`), copying a book (`BookCopy`: what's taken along, the hidden name until it's complete; each app's git checks the copy and forgets the server) and backups (`Backup`, `ZipArchive`, `ZipCheck`). The feedback inbox is next.
 
 Sync stays each app's own: logins, fetch and push differ too much (the git program with askpass and keychains on the Mac, libgit2 with HTTPS logins on the device), but both bring in the server's versions with the shared merge rules, and the server's experiments by the same rules (which move forward, which wait, which another device shelved), and send the same refs.
 

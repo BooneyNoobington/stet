@@ -6,8 +6,8 @@ As of 2026-12-18.
 
 ## Where things stand
 
-- **Mac:** Zadur 1.1.0 is released. Versions and snapshots, experiments and milestones, comments and feedback, the wiki and scene facts, export, backups, server sync, signing and timestamps, statistics and the timeline are built. *Sichern unter* came after 1.1.0, and so did the start screen's shelf of covers, shared with Zadur mobile, and a book's licence, copyright statement and book pages (dedication, motto, foreword, afterword, acknowledgements; Crea §3.3–3.4).
-- **Mobile:** works, but isn't released. It runs in the simulator, on one real iPhone and, through TestFlight, on an iPad. A book starts on the device or comes from a git server over HTTPS with a name and token (SSH was dropped on 2026-12-17, so that the app's only encryption is Apple's; a book that came over SSH asks for its HTTPS address). You write in the Mac's editor, at the text size iOS is set to, larger or smaller if you like. The library shows the books as covers on a shelf, with a drawn title page where a book has no cover. Versions, snapshots and a scene's history, experiments and milestones, signatures, timestamps and proofs, statistics and the timeline, scenes and chapters with their details (status, summary, facts), the wiki, comments and the spelling check all work. It's prepared for TestFlight. Syncing merges by the Mac's rules and asks where both sides changed the same passage. The Crea format, the merge rules, the wiki and the comments are the Mac's own code.
+- **Mac:** Zadur 1.1.0 is released. Versions and snapshots, experiments and milestones, comments and feedback, the wiki and scene facts, export, backups, server sync, signing and timestamps, statistics and the timeline are built. *Sichern unter* came after 1.1.0 (with it, backups that tell a copy from its original), and so did the start screen's shelf of covers, shared with Zadur mobile, and a book's licence, copyright statement and book pages (dedication, motto, foreword, afterword, acknowledgements; Crea §3.3–3.4).
+- **Mobile:** works, but isn't released. It runs in the simulator, on one real iPhone and, through TestFlight, on an iPad. A book starts on the device or comes from a git server over HTTPS with a name and token (SSH was dropped on 2026-12-17, so that the app's only encryption is Apple's; a book that came over SSH asks for its HTTPS address). You write in the Mac's editor, at the text size iOS is set to, larger or smaller if you like. The library shows the books as covers on a shelf, with a drawn title page where a book has no cover. Versions, snapshots and a scene's history, experiments and milestones, signatures, timestamps and proofs, statistics and the timeline, scenes and chapters with their details (status, summary, facts), the wiki, comments, the spelling check and the list of every unknown word, find and replace in the whole book, a book's details, licence and book pages, *Sichern unter* and backups all work. It's prepared for TestFlight. Syncing merges by the Mac's rules and asks where both sides changed the same passage. The Crea format, the merge rules, the wiki and the comments are the Mac's own code.
 
 ## Now
 
@@ -22,17 +22,16 @@ As of 2026-12-18.
 
 **Mobile**
 - **Sample books for the first start:** a few short texts that may ship with the app (being gathered, with their licence and credits, and covers if there are any). They're copied into the library on the first start as ordinary books with a first version; a button in *Einstellungen* brings them back.
-- **What writers miss first:** find in the book, and the list of every unknown word in the book (the Mac's *Rechtschreibung prüfen …*).
 - **TestFlight:** the app has what Apple requires, and `scripts/upload-testflight.sh` uploads ([docs/testflight.md](docs/testflight.md)). The app's record and the support address are set. Left: the encryption answer, then a first build for yourself; then the privacy address and an external group for the writers' club.
 
 ## Next
 
 **Mobile**
-- **The book's own details** (title, authors, which fields scenes have), plus a wiki entry's facts on a tapped name (the Mac's card opens only for a trackpad or mouse) and `[[links]]` between entries.
+- **A wiki entry's facts on a tapped name** (the Mac's card opens only for a trackpad or mouse) and `[[links]]` between entries.
 - **Syncing by itself**, when a book opens or closes, and finishing a sync when the app is left.
 
 **Both**
-- **Split ZadurCore**, continued: the portable part is ZadurKit since 2026-12-17, and both apps use it, with one version message and, behind the `GitEngine` interface (the git program on the Mac, libgit2 on the device), one way of keeping snapshots and listing a scene's history, the same statistics and timeline (the views too), the same experiments and milestones, and since 2026-12-18 the same timestamps, signature checks and proofs. That was the planned order (DESIGN.md §16); more moves over when the device needs it, the feedback inbox next.
+- **Split ZadurCore**, continued: the portable part is ZadurKit since 2026-12-17, and both apps use it, with one version message and, behind the `GitEngine` interface (the git program on the Mac, libgit2 on the device), one way of keeping snapshots and listing a scene's history, the same statistics and timeline (the views too), the same experiments and milestones, and since 2026-12-18 the same timestamps, signature checks and proofs, search, list of unknown words, rules for copies and backups. That was the planned order (DESIGN.md §16); more moves over when the device needs it, the feedback inbox next.
 - **An English user interface.**
 
 **Mac**

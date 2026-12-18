@@ -386,6 +386,70 @@ final class GitRepository {
         }
     }
 
+    /// What's missing from the history; nil if all of it is there. As the Mac's
+    /// `git fsck --connectivity-only`: every version any branch, milestone, note or snapshot
+    /// leads to, and every file in each of them.
+    func integrityProblem() -> String? {
+        guard headCommit != nil else { return nil }
+        do {
+            var objects: OpaquePointer?
+            try LibGit2.check(git_repository_odb(&objects, pointer), "fsck")
+            defer { git_odb_free(objects) }
+            var walk: OpaquePointer?
+            try LibGit2.check(git_revwalk_new(&walk, pointer), "fsck")
+            defer { git_revwalk_free(walk) }
+            try LibGit2.check(git_revwalk_push_head(walk), "fsck")
+            try LibGit2.check(git_revwalk_push_glob(walk, "refs/*"), "fsck")
+            var seen = Set<ObjectID>()
+            var id = git_oid()
+            var status = git_revwalk_next(&id, walk)
+            while status == 0 {
+                var commit: OpaquePointer?
+                try LibGit2.check(git_commit_lookup(&commit, pointer, &id), "fsck")
+                defer { git_commit_free(commit) }
+                if let tree = git_commit_tree_id(commit)?.pointee { try checkTree(tree, in: objects, seen: &seen) }
+                status = git_revwalk_next(&id, walk)
+            }
+            guard status == GIT_ITEROVER.rawValue else { throw LibGit2.error(status, "fsck") }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    private func checkTree(_ id: git_oid, in objects: OpaquePointer?, seen: inout Set<ObjectID>) throws {
+        guard seen.insert(ObjectID(id)).inserted else { return }
+        var id = id
+        var tree: OpaquePointer?
+        try LibGit2.check(git_tree_lookup(&tree, pointer, &id), "fsck")
+        defer { git_tree_free(tree) }
+        for index in 0..<git_tree_entrycount(tree) {
+            guard let entry = git_tree_entry_byindex(tree, index), var child = git_tree_entry_id(entry)?.pointee else { continue }
+            switch git_tree_entry_type(entry) {
+            case GIT_OBJECT_TREE:
+                try checkTree(child, in: objects, seen: &seen)
+            case GIT_OBJECT_BLOB where seen.insert(ObjectID(child)).inserted:
+                guard git_odb_exists(objects, &child) == 1 else { throw LibGit2.error(-3, "fsck", detail: "\(child.hex) fehlt") }
+            default:
+                continue
+            }
+        }
+    }
+
+    /// An object's ID to look up quickly.
+    private struct ObjectID: Hashable {
+        private let parts: (UInt64, UInt64, UInt32)
+
+        init(_ id: git_oid) {
+            parts = withUnsafeBytes(of: id) {
+                ($0.loadUnaligned(as: UInt64.self), $0.loadUnaligned(fromByteOffset: 8, as: UInt64.self), $0.loadUnaligned(fromByteOffset: 16, as: UInt32.self))
+            }
+        }
+
+        static func == (a: ObjectID, b: ObjectID) -> Bool { a.parts == b.parts }
+        func hash(into hasher: inout Hasher) { hasher.combine(parts.0) }
+    }
+
     /// A commit's whole message, as it's stored (`git log -1 --format=%B`, untrimmed).
     func message(of revision: String) -> String? {
         guard var id = find(revision) else { return nil }

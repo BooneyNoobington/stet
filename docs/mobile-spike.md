@@ -28,6 +28,8 @@
 
 **Update (2026-12-18):** signatures and timestamps: versions and milestones signed with the device's own key, trusted timestamps, and proofs anyone can check, see [Signatures and timestamps](#signatures-and-timestamps).
 
+**Update (2026-12-18, later):** what writers miss first: the book's details, licence and book pages, find and replace in the whole book, the list of every unknown word, *Sichern unter* and backups, see [The book's details and pages](#the-books-details-and-pages), [Find and replace](#find-and-replace), [Spelling](#spelling) and [Copies and backups](#copies-and-backups).
+
 This is a spike, not a product: no feedback inbox or export yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
 
 ## Run it
@@ -209,6 +211,26 @@ As on the Mac (DESIGN.md §7, *Spelling*), the app checks the open scene itself,
 - Nothing goes into iOS's dictionary: the Mac's „Ins macOS-Wörterbuch“ has no counterpart here.
 - **Not on the device:** the Mac's window that lists every unknown word of the book (*Rechtschreibung prüfen …*).
 
+**Every unknown word in the book** (2026-12-18): the book's title ▸ *Rechtschreibung* lists them, with how often each occurs and where. A tap shows the places with the text around them, and jumps to one; a word can be added to the book's words, ignored, or replaced everywhere. The list is the Mac's (`SpellingReview` in ZadurKit); it checks a scene again when its text changed, so places stay right after a replacement.
+
+## The book's details and pages
+
+The book's title ▸ *Buch-Details …* has the Mac's *Buch* settings: title and authors, the cover, language and quotation marks (and changing the ones already in the text), the fields scenes have, the licence and the copyright statement (Crea §3.3). Below the contents, **+** ▸ *Buchseite* adds a dedication, a motto, a foreword, an afterword or acknowledgements (§3.4); they stand before and after the chapters, as on the Mac.
+
+## Find and replace
+
+The field above the contents searches the whole book, book pages included, with the Mac's rules (`BookSearch`). The hits replace the contents, by scene, with the text around each; a tap opens the scene there. While the search is open, a bar above the text goes from hit to hit and replaces one or all. Before *Alle ersetzen* there's a snapshot, so the Verlauf has the text from before. ⌘F, ⌘G and ⇧⌘G work with a keyboard.
+
+## Copies and backups
+
+Both are under the book's title ▸ *Kopie und Backups*.
+
+**Sichern unter …** makes a whole copy in the library and goes on in it; the original stays as it is. The rules are the Mac's (`BookCopy` in ZadurKit, DESIGN.md §6): a hidden name until it's complete, git's locks waited out, and the copy only counts when its whole history is there. The Mac asks `git fsck --connectivity-only`; here `GitRepository.integrityProblem` walks every version that any branch, milestone, note or snapshot leads to, and each file in it. For a book with a server, the writer says whether the copy stays connected. The copy keeps the book's title, so books that share one show their folder's name on the shelf.
+
+**Backups …** makes one ZIP of the whole book, as on the Mac, and either app restores the other's (DESIGN.md §12). By itself at most once a day, on opening a book and after *Version sichern*, for all books on the device, and the newest N are kept. They go to the app's own folder (*Auf meinem iPad › Zadur › Backups*) until the writer picks another in Files: iOS's permission for that folder is kept as a bookmark, and files are written with `NSFileCoordinator`, as iCloud Drive and other services want it. The list shares a backup through iOS's share sheet. *Backup wiederherstellen …* is in the library's settings; a book of the same name stays.
+
+Tried in the simulator (2026-12-18): copying, backing up by hand and by itself into the app's own folder, and restoring a backup chosen in Files; copy and restored book have the same refs and files as the original. Not tried yet, as it needs a real device: a folder in iCloud Drive or Nextcloud, and opening *Auf meinem iPad › Zadur* in Files. The simulator's Files (iOS 27.2) lists apps' folders but opens none, not even a bare test app's; for the test, the backup's ZIP was copied next to them.
+
 ## The editor
 
 The device writes in the Mac's editor (`editor/`, CodeMirror 6) in a `WKWebView`, built and copied into the app as for the Mac (two build steps in `project.yml`). So it has the Mac's live preview (italics, bold, quotes, scene breaks), comments and TODOs, the book's quotation marks and dashes while typing, and it keeps the text exactly as written, a final line break included (the plain `TextEditor` before it didn't).
@@ -254,13 +276,17 @@ Two things about iOS met on the way:
 | `ZadurMobile/Sources/AppModel+Versions.swift`, `ExperimentViews.swift` | Experiments and milestones: the version menu, starting an experiment, adopting, a milestone |
 | `ZadurMobile/Sources/DeviceSigning.swift` | The device's signing key in the keychain, and signing with it |
 | `ZadurMobile/Sources/AppModel+Proofs.swift`, `ProofViews.swift` | Signatures, timestamps and proofs: the settings, the signs in the Verlauf, *Nachweise*, *Datei prüfen …* (`Zadur/Sources/SignatureSeal.swift` is shared with the Mac) |
-| `ZadurMobile/Info.plist` | Only the exception for the timestamp services' http addresses; Xcode generates the rest |
+| `ZadurMobile/Info.plist` | The exception for the timestamp services' http addresses, and `UIFileSharingEnabled`, without which Files doesn't show the app's folder (it was missing until 2026-12-18); Xcode generates the rest |
 | `ZadurMobile/Sources/WebEditor.swift` | The Mac's editor (`editor/`) in a web view: loading and reading a scene's text, settings, the format bar |
 | `ZadurMobile/Sources/HistoryViews.swift` | The Verlauf: a scene's versions and snapshots, comparing, bringing one back |
 | `ZadurMobile/Sources/StatsSheets.swift` | The statistics and the timeline as sheets, around the views shared with the Mac (`Zadur/Sources/WritingStatsView.swift`, `StoryTimelineView.swift`) |
 | `ZadurMobile/Sources/WikiViews.swift` | The wiki: entries by kind, search, new entries and notes, an entry's fields, where it occurs |
 | `ZadurMobile/Sources/CommentViews.swift` | The book's comments and TODOs: list, filter, jump, settle |
 | `ZadurMobile/Sources/Spelling.swift` | The spelling check with iOS's dictionaries (`SpellChecker`), and the suggestions above the keyboard |
+| `ZadurMobile/Sources/SpellingListViews.swift` | Every unknown word in the book: the list, a word's places, replacing it |
+| `ZadurMobile/Sources/Find.swift` | Find and replace in the whole book: the hits, the bar above the text |
+| `ZadurMobile/Sources/AppModel+Book.swift`, `BookDetailsViews.swift` | The book's details, licence and book pages; changing the quotation marks |
+| `ZadurMobile/Sources/AppModel+Backup.swift`, `BackupViews.swift` | *Sichern unter …* and backups: the folder and its permission, making, listing and restoring |
 | `ZadurMobile/Sources/DetailsViews.swift` | A scene's and a chapter's details (title, status, summary, facts), read and written by `MobileBook.details` / `applyDetails` |
 | `ZadurMobile/Sources/ServerLogin.swift` | Logins for HTTPS servers in the keychain, one per server; the server's refusals as plain messages |
 | `ZadurMobile/Sources/LibraryViews.swift` | The library: the books as covers on shelves (a drawn title page where a book has none), the cover menu, the settings sheet |
@@ -367,7 +393,7 @@ The git engine is behind a small interface since 2026-12-17 (`GitEngine`, DESIGN
 - **Where the working copy lives.** The spike keeps books in the app's own container (`Documents/Books`, visible in Files under *On My iPad › Zadur*). Recommendation: keep it there, not in iCloud Drive. iCloud syncs folders file by file and evicts files to save space ("Optimise Storage"), so a `.git` folder can break the way DESIGN.md warns about for Nextcloud on the Mac. The git server is the sync. The app container is in the device backup.
 - **Merges and conflicts** (solved 2026-12-11): see [Merging](#merging).
 - **Who wrote a version** (solved 2026-12-11). iOS has no git config, so the app has its own name and e-mail, asked for when a book is first open and suggested from the book's last version. Without them, versions fall back to the book's first author with `zadur@localhost`, as on a Mac without git config.
-- **What the spike leaves out.** The feedback inbox, and export (see licences). Experiments and milestones came on 2026-12-17, signing and timestamps on 2026-12-18.
+- **What the spike leaves out.** The feedback inbox, and export (see licences). Experiments and milestones came on 2026-12-17; signing and timestamps, find, the book's details, copies and backups on 2026-12-18.
 - **HTTPS.** Works in the simulator (see [Name and token (HTTPS)](#name-and-token-https)). libgit2 uses Apple's SecureTransport here, which Apple deprecated long ago but still ships. libgit2 2.0 is in RC; check whether it keeps SecureTransport. Otherwise use mbedTLS with a CA bundle, or a custom libgit2 transport on `URLSession`.
 - **iOS life cycle.** The app asks iOS for a little more time when it's left during a sync (not tried on a device), and sync could run when the book opens or closes.
 - **Editor** (solved 2026-12-12): the Mac's editor, see [The editor](#the-editor).

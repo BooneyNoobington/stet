@@ -20,6 +20,8 @@ public enum SceneStatus: String, CaseIterable, Identifiable {
 public struct SceneFile: Equatable {
     /// Where a book keeps its scenes.
     public static let folder = "scenes"
+    /// What stays on each device (never in git, backups or on the server).
+    public static let deviceFolder = ".local"
 
     public let id: String
     public var body: String

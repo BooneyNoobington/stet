@@ -21,10 +21,10 @@ public enum BookError: Error, LocalizedError {
 public final class Book {
     public static let fileExtension = "crea"
     public static let scenesFolder = SceneFile.folder
-    public static let localFolder = ".local"
+    public static let localFolder = SceneFile.deviceFolder
     /// What books ended in while Zadur was called Stet.
     public static let legacyFileExtension = "stet"
-    public static let readableExtensions: Set<String> = [fileExtension, legacyFileExtension]
+    public static let readableExtensions = Backup.bookExtensions
     /// Trailers of versions (Crea spec §9.3); Stet 1.0 wrote them with `Stet-`, which is still read.
     public static let trailerPrefix = GitCommit.trailerPrefix
     public static let legacyTrailerPrefix = GitCommit.legacyTrailerPrefix
