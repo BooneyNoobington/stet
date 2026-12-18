@@ -304,15 +304,18 @@ Comments are excluded from word counts and removed on export (or turned into Wor
 
 The body holds the feedback text. In the entry:
 - Text marked in the feedback can be inserted as a comment `{>>@Name: …<<}` at the editor's cursor, or around its selection.
-- **Diese Szene mit jener Fassung vergleichen** shows what changed in the open scene since the version that was read (`Book.version(ofScene:at:)` plus the comparison view).
+- **Diese Szene mit jener Fassung vergleichen** shows what changed in the open scene since the version that was read (`BookVersions.version(ofScene:at:)` plus the comparison view).
 - Marking an entry as done moves it to "Erledigt"; deleting removes it and its attachments (they stay in the history).
 - A version that includes feedback says "Feedback" in its message.
+- `attachments` holds paths from the book's top level. Reading also accepts a plain file name in `feedback/attachments/`, and nothing that leads out of that folder: such an entry can't show or delete other files. Photos are attached without the place they were taken.
 
 **Word comments** ("Word-Datei …"):
-- Pandoc reads a returned `.docx` with `--track-changes=all` through a small Lua writer (`Resources/comments.lua`). It yields each comment's author, text and the commented passage; Pandoc names the id `comment-id`.
-- The passage is found in today's text by `PassageFinder`. It ignores the differences export and typing make: straight vs. typographic quotes and apostrophes, dashes, `...` vs. `…`, emphasis marks, CriticMarkup and whitespace. The match maps back to exact UTF-16 offsets.
-- **An die Stelle** wraps that passage as `{==…==}{>>@Name: …<<}`; **Alle an ihre Stelle** does this for every comment. Where a passage no longer exists, **An den Cursor** inserts the comment with the quoted passage.
+- `WordDocument` reads a returned `.docx` itself (a ZIP of XML files), on the Mac and on the device; until 2026-12-18 the Mac did it with Pandoc, which can't run on iOS. It yields each comment's author, its text, the commented passage and what stands around it. With tracked changes, the passage is the text as the writer sent it: what the reader inserted is left out, what they deleted is kept. A comment without a selection (LibreOffice allows that) gets the four words before it, at a paragraph's start the four after it.
+- The passage is found in today's text by `PassageFinder`. It ignores the differences export and typing make: straight vs. typographic quotes and apostrophes, dashes, `...` vs. `…`, emphasis marks, CriticMarkup and whitespace. The match maps back to exact UTF-16 offsets. Of several places with the same words, the one whose surroundings match best wins; a short passage (under 24 characters) whose surroundings are gone counts as not found, rather than landing on some other "Lene".
+- **An die Stelle** wraps that passage as `{==…==}{>>@Name: …<<}`; **Alle an ihre Stelle** does this for every comment. A comment on a passage that has one already goes behind it, one across several paragraphs marks its part of the first, and emphasis stays whole (`CriticMarkup.placing`). Where a passage no longer exists, **An den Cursor** inserts the comment with the quoted passage.
 - The `.docx` itself is kept as an attachment of the entry.
+
+**Zadur mobile** has the same inbox (since 2026-12-18) with the same code: `FeedbackFolder`, `WordDocument`, `PassageFinder` and `CommentPlacement` in ZadurKit. It sits beside the text on an iPad and below it on an iPhone.
 
 ## 10. Wiki
 
@@ -503,7 +506,7 @@ The parts of `Book` that work with versions move to ZadurKit's `BookVersions`, w
 3. Experiments and milestones: **done** (2026-12-17). `Experiment`, `Milestone` and `BookVersions`' experiments (start, switch, shelve, unshelve, what one changed, which scenes to copy), milestones, and the rules for syncing experiments (`integrateExperiments`, `pushSpecs`) are in ZadurKit (`Experiments.swift`); the adoption's message is `VersionMessage.adopted`, a sync's merge `VersionMessage.merged`. Adopting stays each app's own: the Mac merges in the working tree with the git program, the device in memory (`BookMerge`, the same as for a sync) and asks on the same screen. An experiment counts as adopted when it has nothing the main version lacks and the main version has gone on, so a fresh one doesn't.
 4. Signing and timestamps: **done** (2026-12-18). Receipts, stamps and what is still to be fetched (`BookStamps`), timestamp requests and replies, the checks of signatures (`SignatureInfo`), the book's known keys (`BookSigners`) and the proofs are in ZadurKit. Making a signature stays each app's own: the git program with its keys on the Mac, CryptoKit on the device (§14).
 
-That was the planned order. Since then, as Zadur mobile needed it (2026-12-18): changing a book's quotation marks (`QuoteConversion`), find and replace (`BookSearch`, `TextExcerpt`), the list of unknown words (`SpellingReview`), copying a book (`BookCopy`: what's taken along, the hidden name until it's complete; each app's git checks the copy and forgets the server) and backups (`Backup`, `ZipArchive`, `ZipCheck`). The feedback inbox is next.
+That was the planned order. Since then, as Zadur mobile needed it (2026-12-18): changing a book's quotation marks (`QuoteConversion`), find and replace (`BookSearch`, `TextExcerpt`), the list of unknown words (`SpellingReview`), copying a book (`BookCopy`: what's taken along, the hidden name until it's complete; each app's git checks the copy and forgets the server) and backups (`Backup`, `ZipArchive`, `ZipCheck`), and the feedback inbox with Word's comments (`FeedbackFolder`, `WordDocument`, `CommentPlacement`; §9).
 
 Sync stays each app's own: logins, fetch and push differ too much (the git program with askpass and keychains on the Mac, libgit2 with HTTPS logins on the device), but both bring in the server's versions with the shared merge rules, and the server's experiments by the same rules (which move forward, which wait, which another device shelved), and send the same refs.
 

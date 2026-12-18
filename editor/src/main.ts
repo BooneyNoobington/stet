@@ -301,16 +301,6 @@ const api: ZadurEditorAPI = {
   setCommentAuthor(name) {
     setCommentAuthor(name);
   },
-  commentRange(from, to, comment) {
-    const passage = view.state.sliceDoc(from, to);
-    const text = `{==${passage}==}{>>${comment}<<}`;
-    view.dispatch({
-      changes: { from, to, insert: text },
-      selection: { anchor: from },
-      effects: EditorView.scrollIntoView(from, { y: "center" }),
-      userEvent: "input",
-    });
-  },
   setWikiTerms(terms) {
     wikiTerms = terms;
     view.dispatch({ effects: setWikiTerms.of(terms) });

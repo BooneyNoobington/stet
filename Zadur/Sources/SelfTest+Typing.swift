@@ -353,18 +353,20 @@ extension SelfTest {
             }
             try? await Task.sleep(for: .milliseconds(500))
         }
-        await select("Tisch")
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(editor.webView)
         try? await Task.sleep(for: .milliseconds(300))
+        await select("Tisch")  // only now, right before it's needed
         // A shortcut reaches only the active app's key window. macOS may keep a test started from
-        // a terminal in the background (while someone works in another app): then this can't run.
-        let canTakeKeys = NSApp.isActive && NSApp.keyWindow === window
+        // a terminal in the background, or someone at the Mac clicks elsewhere between the two
+        // shortcuts: then this can't run.
+        let hadKeys = NSApp.isActive && NSApp.keyWindow === window
         await commandKey("i", code: 34)
         let once = await text()
         await commandKey("i", code: 34)
         let twice = await text()
+        let canTakeKeys = hadKeys && NSApp.isActive && NSApp.keyWindow === window
         report["commandI"] = ["once": once.contains("dem *Tisch* lag"), "twice": twice == demo, "active": NSApp.isActive,
                               "keyWindow": NSApp.keyWindow === window]
         if canTakeKeys {
@@ -374,7 +376,8 @@ extension SelfTest {
         }
 
         // Enter in a quote, with real keys: a new paragraph stays in it, one more Enter leaves it.
-        let quoteEnd = NSMaxRange((await text() as NSString).range(of: "nicht.*"))
+        let before = await text()
+        let quoteEnd = NSMaxRange((before as NSString).range(of: "nicht.*"))
         await editor.select(from: quoteEnd, to: quoteEnd)
         window.makeFirstResponder(editor.webView)
         for character in "\r\rNoch etwas.\r\r\rWeiter." {
@@ -390,7 +393,7 @@ extension SelfTest {
         }
         try? await Task.sleep(for: .milliseconds(300))
         let continued = await text()
-        let expected = demo.replacingOccurrences(of: "nicht.*\n\nMara", with: "nicht.*\n>\n> Noch etwas.\n\nWeiter.\n\nMara")
+        let expected = before.replacingOccurrences(of: "nicht.*\n\nMara", with: "nicht.*\n>\n> Noch etwas.\n\nWeiter.\n\nMara")
         report["enterInQuote"] = continued == expected ? true : continued
         if continued != expected { failures.append("enterInQuote") }
         try? await editor.replaceText(demo)

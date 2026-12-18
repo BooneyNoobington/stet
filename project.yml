@@ -281,6 +281,10 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: ZadurMobile/Tests
+      # A Word file with comments, the core tests' too.
+      - path: ZadurCore/Tests/ZadurCoreTests/Fixtures/Rueckgabe.docx
+        buildPhase: resources
+        group: ZadurMobile/Tests
     dependencies:
       - target: ZadurMobile
     settings:

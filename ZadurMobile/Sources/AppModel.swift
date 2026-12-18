@@ -264,6 +264,15 @@ final class AppModel {
     /// The book's comments and TODOs, in reading order, while the list shows them.
     private(set) var notes: [NoteItem] = []
     var showsComments = false
+    /// What readers sent back (AppModel+Feedback.swift).
+    var feedback: [FeedbackEntry] = []
+    var showsFeedback = false
+    /// On iPhone: where the inbox's sheet begins, half up (from the window's top); the text ends there.
+    var feedbackTop: CGFloat?
+    /// The inbox's open entry (a NavigationStack path of entry IDs).
+    var feedbackPath: [String] = []
+    /// The inbox opens once the comments' sheet has gone.
+    @ObservationIgnored var feedbackAfterComments = false
     @ObservationIgnored private var wikiTermsTask: Task<Void, Never>?
     /// The spelling check of the open book (iOS's dictionaries, the Mac's rules).
     @ObservationIgnored private(set) var spelling: SpellChecker?
@@ -676,6 +685,9 @@ final class AppModel {
         currentHints = []
         showsComments = false
         notes = []
+        showsFeedback = false
+        feedbackPath = []
+        feedback = []
         markedOwnBook = false
         editorSceneID = nil
         editorBody = nil
@@ -714,6 +726,7 @@ final class AppModel {
         let opened = snapshotTimer == nil
         if opened { startSnapshots() }
         loadWiki()
+        loadFeedback()
         markedOwnBook = CriticMarkup.OwnBookMark.isSet(in: book.url)
         pushCommentAuthor()
         _ = editor  // the writing pane takes a moment to start: now, not when the first scene opens
@@ -976,7 +989,8 @@ final class AppModel {
             }
             if let passage = pendingPassage, passage.sceneID == id {
                 pendingPassage = nil
-                Task { await editor.show(from: passage.range.location, to: passage.range.location + passage.range.length) }
+                // Beside (on iPhone: above) the inbox, the keyboard would cover what's being worked on.
+                Task { await editor.show(from: passage.range.location, to: passage.range.location + passage.range.length, focus: !showsFeedback) }
             }
             await find.sceneShown(id)
         } catch {
@@ -1125,6 +1139,11 @@ final class AppModel {
             sceneHistory = nil
             record("Verlauf der Szene: \(error.localizedDescription)")
         }
+    }
+
+    /// For comparing the open scene with one version of it (and bringing that back).
+    func compare(_ scene: SceneFile, with version: MobileBook.VersionText) {
+        sceneHistory = SceneHistory(sceneID: scene.id, title: scene.displayTitle, current: scene.body, versions: [version])
     }
 
     /// Puts an older text of the open scene into the editor, as one edit. What was there before
@@ -1430,11 +1449,18 @@ final class AppModel {
         Task { await loadNotes() }
     }
 
-    /// Reads every scene's comments and TODOs (the open one as the editor has it).
+    /// The comments' sheet has gone: open the inbox if that was asked for there.
+    func commentsClosed() {
+        guard feedbackAfterComments else { return }
+        feedbackAfterComments = false
+        showFeedback()
+    }
+
+    /// Reads every text's comments and TODOs (the open one as the editor has it).
     func loadNotes() async {
         await persistEditor()
         guard let book else { notes = []; return }
-        notes = book.manifest.sceneIDs.flatMap { id -> [NoteItem] in
+        notes = book.manifest.textIDs.flatMap { id -> [NoteItem] in
             guard let body = try? book.readScene(id).body else { return [] }
             return CriticMarkup.notes(in: body, sceneID: id, sceneTitle: contents.title(of: id))
         }

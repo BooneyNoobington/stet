@@ -73,9 +73,10 @@ public enum CoverFile {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    /// The image as JPEG, upright and at most `maxPixels`.
-    package static func jpeg(from image: URL) throws -> Data {
-        guard let picture = Self.image(from: image) else { throw CoverError.unreadable(image.lastPathComponent) }
+    /// The image as JPEG, upright and at most `maxPixels`, without the camera's notes (where it
+    /// was taken …).
+    public static func jpeg(from image: URL, maxPixels: Int = maxPixels) throws -> Data {
+        guard let picture = Self.image(from: image, maxPixels: maxPixels) else { throw CoverError.unreadable(image.lastPathComponent) }
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw CoverError.unreadable(image.lastPathComponent)

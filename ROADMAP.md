@@ -7,7 +7,7 @@ As of 2026-12-18.
 ## Where things stand
 
 - **Mac:** Zadur 1.1.0 is released. Versions and snapshots, experiments and milestones, comments and feedback, the wiki and scene facts, export, backups, server sync, signing and timestamps, statistics and the timeline are built. *Sichern unter* came after 1.1.0 (with it, backups that tell a copy from its original), and so did the start screen's shelf of covers, shared with Zadur mobile, and a book's licence, copyright statement and book pages (dedication, motto, foreword, afterword, acknowledgements; Crea §3.3–3.4).
-- **Mobile:** works, but isn't released. It runs in the simulator, on one real iPhone and, through TestFlight, on an iPad. A book starts on the device or comes from a git server over HTTPS with a name and token (SSH was dropped on 2026-12-17, so that the app's only encryption is Apple's; a book that came over SSH asks for its HTTPS address). You write in the Mac's editor, at the text size iOS is set to, larger or smaller if you like. The library shows the books as covers on a shelf, with a drawn title page where a book has no cover. Versions, snapshots and a scene's history, experiments and milestones, signatures, timestamps and proofs, statistics and the timeline, scenes and chapters with their details (status, summary, facts), the wiki, comments, the spelling check and the list of every unknown word, find and replace in the whole book, a book's details, licence and book pages, *Sichern unter* and backups all work. It's prepared for TestFlight. Syncing merges by the Mac's rules and asks where both sides changed the same passage. The Crea format, the merge rules, the wiki and the comments are the Mac's own code.
+- **Mobile:** works, but isn't released. It runs in the simulator, on one real iPhone and, through TestFlight, on an iPad. A book starts on the device or comes from a git server over HTTPS with a name and token (SSH was dropped on 2026-12-17, so that the app's only encryption is Apple's; a book that came over SSH asks for its HTTPS address). You write in the Mac's editor, at the text size iOS is set to, larger or smaller if you like. The library shows the books as covers on a shelf, with a drawn title page where a book has no cover. Versions, snapshots and a scene's history, experiments and milestones, signatures, timestamps and proofs, statistics and the timeline, scenes and chapters with their details (status, summary, facts), the wiki, comments, the feedback inbox (with comments from a returned Word file), the spelling check and the list of every unknown word, find and replace in the whole book, a book's details, licence and book pages, *Sichern unter* and backups all work. It's prepared for TestFlight. Syncing merges by the Mac's rules and asks where both sides changed the same passage. The Crea format, the merge rules, the wiki and the comments are the Mac's own code.
 
 ## Now
 
@@ -17,10 +17,11 @@ As of 2026-12-18.
 - **Check what Gitea keeps:** whether snapshots and notes (`refs/crea/snapshots/*`, `refs/notes/*`) survive a push to it (DESIGN.md §18).
 
 **Mac**
-- **Fix the two failing self-test checks**, `wikiAppearances` and `rightClickOnSelection`, in the whole-book self-test. They fail on the last commit too.
+- **Fix the failing self-test check** `rightClickOnSelection` in the whole-book self-test. (`wikiAppearances` failed too until 2026-12-18 and passes since, without a fix aimed at it.)
 - **Release 1.2:** *Sichern unter*, the two merge fixes, readers' names on their comments, and the mark for one's own book.
 
 **Mobile**
+- **Watch the cursor after a tap:** once, on the simulated iPhone (2026-12-18), a tap at the end of a scene brought up the keyboard but left the cursor at the start. Four attempts to repeat it failed.
 - **Sample books for the first start:** a few short texts that may ship with the app (being gathered, with their licence and credits, and covers if there are any). They're copied into the library on the first start as ordinary books with a first version; a button in *Einstellungen* brings them back.
 - **TestFlight:** the app has what Apple requires, and `scripts/upload-testflight.sh` uploads ([docs/testflight.md](docs/testflight.md)). The app's record and the support address are set. Left: the encryption answer, then a first build for yourself; then the privacy address and an external group for the writers' club.
 
@@ -31,7 +32,7 @@ As of 2026-12-18.
 - **Syncing by itself**, when a book opens or closes, and finishing a sync when the app is left.
 
 **Both**
-- **Split ZadurCore**, continued: the portable part is ZadurKit since 2026-12-17, and both apps use it, with one version message and, behind the `GitEngine` interface (the git program on the Mac, libgit2 on the device), one way of keeping snapshots and listing a scene's history, the same statistics and timeline (the views too), the same experiments and milestones, and since 2026-12-18 the same timestamps, signature checks and proofs, search, list of unknown words, rules for copies and backups. That was the planned order (DESIGN.md §16); more moves over when the device needs it, the feedback inbox next.
+- **Split ZadurCore**, continued: the portable part is ZadurKit since 2026-12-17, and both apps use it, with one version message and, behind the `GitEngine` interface (the git program on the Mac, libgit2 on the device), one way of keeping snapshots and listing a scene's history, the same statistics and timeline (the views too), the same experiments and milestones, and since 2026-12-18 the same timestamps, signature checks and proofs, search, list of unknown words, rules for copies and backups, and feedback inbox. That was the planned order (DESIGN.md §16); more moves over when the device needs it.
 - **An English user interface.**
 
 **Mac**
@@ -40,7 +41,7 @@ As of 2026-12-18.
 
 ## Later
 
-- **Mobile:** export, the feedback inbox (its Word import needs Pandoc). SSH again, if wanted, over Apple's SwiftNIO SSH (CryptoKit) as a libgit2 transport rather than libssh2: Ed25519 keys and a key in the Secure Enclave, and still no encryption but Apple's.
+- **Mobile:** export (Pandoc can't run on iOS, so it needs a way of its own). SSH again, if wanted, over Apple's SwiftNIO SSH (CryptoKit) as a libgit2 transport rather than libssh2: Ed25519 keys and a key in the Secure Enclave, and still no encryption but Apple's.
 - **Self-signed certificates:** a private Gitea without a certificate from a public authority can't be reached yet, short of installing its certificate as a profile. Trusting a server's certificate on first use, as SSH host keys were, with its fingerprint shown and a warning when it changes.
 - **Mac:** the wiki as a glossary appendix, version summaries by a local language model.
 - **Placeholder covers from the blurb:** Apple's Image Playground could draw a cover from what a book is about, on devices with Apple Intelligence (iPhone, iPad and Mac). The manifest has no blurb yet; one would be a new field in the Crea format, and the ePUB's description could use it too.

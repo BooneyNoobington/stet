@@ -404,6 +404,9 @@ struct BookView: View {
     @State private var deleting: SceneRow?
     /// The contents beside the text, also upright (`.automatic` would hide them there).
     @State private var columns = NavigationSplitViewVisibility.all
+    /// The contents stepped aside for the inbox, and come back when it closes.
+    @State private var hidContents = false
+    @State private var width: CGFloat = 0
 
     /// iPhone: the contents list and the scene are never side by side.
     private var isCompact: Bool { sizeClass == .compact }
@@ -488,6 +491,7 @@ struct BookView: View {
                     Button("Statistik", systemImage: "chart.bar") { showsStats = true }
                     Button("Zeitleiste", systemImage: "calendar") { showsTimeline = true }
                     Button("Rechtschreibung", systemImage: "textformat.abc") { showsSpelling = true }
+                    Button(model.openFeedbackCount == 0 ? "Feedback" : "Feedback (\(model.openFeedbackCount) offen)", systemImage: "tray") { model.showFeedback() }
                     Button("Nachweise", systemImage: "checkmark.seal") { showsProofs = true }
                     // Together in one line: the menu is only so high, and what's below its edge
                     // isn't found.
@@ -561,6 +565,22 @@ struct BookView: View {
             }
             .toolbar { bookActions }
         }
+        // Beside the text, which it's about; on iPhone a sheet that leaves the text in view.
+        .inspector(isPresented: $model.showsFeedback) {
+            FeedbackInbox()
+                .inspectorColumnWidth(min: 300, ideal: 340, max: 420)
+        }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        .onChange(of: model.showsFeedback) { _, shows in
+            // Upright, three columns would leave the text a narrow strip.
+            if shows, !isCompact, columns == .all, width < 1100 {
+                columns = .detailOnly
+                hidContents = true
+            } else if !shows, hidContents {
+                columns = .all
+                hidContents = false
+            }
+        }
         .background {
             // ⌘F with a keyboard; a short selection becomes the search, as on the Mac.
             Button("Im ganzen Buch suchen") { startFinding() }.keyboardShortcut("f").opacity(0).accessibilityHidden(true)
@@ -609,7 +629,7 @@ struct BookView: View {
         .sheet(isPresented: $showsBackups) { BackupSheet() }
         .sheet(item: $model.versionSheet) { VersionSheetView(sheet: $0) }
         .sheet(isPresented: $model.showsWiki) { WikiSheet() }
-        .sheet(isPresented: $model.showsComments) { CommentsSheet() }
+        .sheet(isPresented: $model.showsComments, onDismiss: { model.commentsClosed() }) { CommentsSheet() }
         .sheet(item: $model.details, onDismiss: { model.detailsClosed() }) { DetailsSheet(details: model.readDetails($0)) }
         .overlay(alignment: .bottom) {
             if !model.status.isEmpty, model.serverTask == nil, model.loginRequest == nil {
@@ -770,9 +790,18 @@ struct BookView: View {
 struct SceneEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let sceneID: String
     @State private var title = ""
     @State private var keyboardShown = false
+    /// Where the place for the text ends: at the keyboard, or at the screen's lower edge.
+    @State private var bottom: CGFloat = 0
+
+    /// What the feedback inbox covers of it, on iPhone a sheet over the lower half.
+    private var covered: CGFloat {
+        guard sizeClass == .compact, model.showsFeedback, let top = model.feedbackTop else { return 0 }
+        return max(0, bottom - top)
+    }
 
     var body: some View {
         EditorHost(editor: model.editor, editable: !model.changingFiles)
@@ -799,6 +828,9 @@ struct SceneEditor: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if model.find.isActive { FindBar() }
             }
+            .padding(.bottom, covered)
+            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxY }) { bottom = $0 }
+            .background { if covered > 0 { Color.paper.ignoresSafeArea() } }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 keyboardShown = true
                 model.editor.removeFieldArrows()
@@ -811,6 +843,14 @@ struct SceneEditor: View {
             }
             .onDisappear { Task { await model.persistEditor() } }
     }
+}
+
+private extension Color {
+    /// The editor's background (`--zadur-bg` in editor/src/editor.css).
+    static let paper = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0x1c / 255, green: 0x1b / 255, blue: 0x19 / 255, alpha: 1)
+            : UIColor(red: 0xfb / 255, green: 0xfa / 255, blue: 0xf7 / 255, alpha: 1)
+    })
 }
 
 private extension View {

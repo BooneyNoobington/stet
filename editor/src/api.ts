@@ -68,8 +68,6 @@ export interface ZadurEditorAPI {
   formatState(): FormatState;
   /** Wraps the selection as `{==…==}{>>comment<<}`, or inserts `{>>comment<<}` at the cursor. */
   insertComment(comment: string): void;
-  /** Wraps a range as `{==…==}{>>comment<<}`. */
-  commentRange(from: number, to: number, comment: string): void;
   /** Zadur mobile, in someone else's book: new comments start with `@Name: `. Null: none. */
   setCommentAuthor(name: string | null): void;
   /** Names with wiki entries, for underlining and the fact cards. */

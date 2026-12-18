@@ -77,6 +77,12 @@ final class CoverTests: TempDirTestCase {
         XCTAssertEqual(book.manifest.cover, "assets/cover.jpg")
         XCTAssertEqual(max(size.width, size.height), 4000)
         XCTAssertEqual(size.width / size.height, 6000.0 / 9000.0, accuracy: 0.01)
+
+        // Photos of a marked-up printout (Zadur mobile's feedback) are kept smaller.
+        let photo = temp.appendingPathComponent("foto.jpg")
+        try CoverFile.jpeg(from: huge, maxPixels: 2560).write(to: photo)
+        let small = try XCTUnwrap(CoverFile.pixelSize(of: photo))
+        XCTAssertEqual(max(small.width, small.height), 2560)
     }
 
     func testNotAPictureLeavesTheCoverAlone() async throws {

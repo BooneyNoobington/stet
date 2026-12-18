@@ -30,7 +30,9 @@
 
 **Update (2026-12-18, later):** what writers miss first: the book's details, licence and book pages, find and replace in the whole book, the list of every unknown word, *Sichern unter* and backups, see [The book's details and pages](#the-books-details-and-pages), [Find and replace](#find-and-replace), [Spelling](#spelling) and [Copies and backups](#copies-and-backups).
 
-This is a spike, not a product: no feedback inbox or export yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
+**Update (2026-12-18, evening):** the feedback inbox, with comments from a returned Word file, see [Feedback](#feedback).
+
+This is a spike, not a product: no export yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
 
 ## Run it
 
@@ -190,7 +192,18 @@ Comments are CriticMarkup in the text (DESIGN.md §9), so they travel with the b
 - **Writing:** the speech bubble above the keyboard inserts a comment, around the selection if there is one; held, it offers a TODO (the Mac's ⌥⌘T). On a narrow screen a comment is a numbered marker that unfolds when the cursor is next to it; with room (an iPad without the contents beside the text), the margin shows them as on the Mac, labelled with their author.
 - **Whose comment:** in someone else's book, new comments begin with the reader's name, `{>>@Gisela: …<<}`, the form the Mac already uses for comments from others, so the author can tell them apart. "Someone else's" means: the name under *Wer schreibt* is not one of the book's `authors` (`manuscript.yaml`); a first name is enough ("Paul" counts as "Paul Weber"), and a book without authors counts as one's own. The list says when this applies and why. Under a pen name, *Ja, es ist mein Buch* in the list marks the book as one's own on this device (`.local/zadur-own-book`, not synced), and comments carry no name. The editor gets the name through a new call, `setCommentAuthor`. The Mac does the same since 2026-12-13, with git's `user.name` as the writer; the rule is shared (`CriticMarkup.commentAuthor`). TODOs stay without a name.
 - **Kommentare** (speech bubble in the toolbar; on an iPhone in the „…“ menu): every comment and TODO in the book, by scene in reading order, filtered *Alle / Kommentare / TODOs*, with the author and the commented passage. A tap opens the scene and marks the comment; a swipe settles it: *Erledigt* for a TODO, *Entfernen* for a comment (also in the row's menu). The comment goes from the text, a commented passage stays as plain text, and the history keeps it. In the open scene this is an edit in the editor, which can be undone; in another scene the file is written.
-- Tried on the simulated iPhone and iPad: the list, the jump, a comment with the reader's name around a selected word, a TODO from the held button, settling TODOs in the open and in another scene (checked in the files), and the margin with a comment from someone else. Not on the device: the Mac's feedback inbox (`feedback/`, Word comments need Pandoc), and replying to a comment, which the Mac doesn't have either.
+- Tried on the simulated iPhone and iPad: the list, the jump, a comment with the reader's name around a selected word, a TODO from the held button, settling TODOs in the open and in another scene (checked in the files), and the margin with a comment from someone else. Not on the device: replying to a comment, which the Mac doesn't have either.
+
+## Feedback
+
+The Mac's inbox for what readers send back (DESIGN.md §9, folder `feedback/`): *Feedback* in the book's title menu and at the top of *Kommentare*. On an iPad it's a column beside the text (upright, the contents step aside for it and come back when it closes); on an iPhone it's a sheet over the lower half, with the text above it still there to read and type in.
+
+- **A new entry:** who it's from (earlier names to choose from), when it came, which export or milestone it's about (the newest export is preselected), the text, and attachments from Photos or Files. Photos become JPEG of at most 2560 pixels, without the place they were taken.
+- **A Word file with comments:** the app reads the `.docx` itself, says how many comments from whom are in it, and takes the one who commented most as the sender.
+- **Comments into the text:** one at a time or all at once, by the Mac's rules. In the open scene that's one edit, which can be undone; other scenes are written, after a snapshot if there are several comments. If someone types while a place is being looked for, it's looked for again. Where a passage is gone, the entry says so and the comment can go to the cursor. Text selected in the feedback can go into the scene as a comment, also from the menu at the selection.
+- **On an iPhone**, the text ends where the sheet begins, so a comment just inserted and the last lines can be seen, and the format bar stands above the sheet while typing. After an insertion the sheet goes down to half height and the keyboard stays away. SwiftUI ignores the chosen height on the sheet an inspector becomes, so `FeedbackInbox.showText` asks UIKit.
+- **Comparing:** what changed in the open scene since the version that was read, in the history's comparison view, from which that version can also be brought back.
+- **Not on the device:** taking a photo from within the app (Photos has it, or Files), and comments in `.odt` files, which the Mac doesn't read either.
 
 ## Scene and chapter details
 
@@ -393,7 +406,7 @@ The git engine is behind a small interface since 2026-12-17 (`GitEngine`, DESIGN
 - **Where the working copy lives.** The spike keeps books in the app's own container (`Documents/Books`, visible in Files under *On My iPad › Zadur*). Recommendation: keep it there, not in iCloud Drive. iCloud syncs folders file by file and evicts files to save space ("Optimise Storage"), so a `.git` folder can break the way DESIGN.md warns about for Nextcloud on the Mac. The git server is the sync. The app container is in the device backup.
 - **Merges and conflicts** (solved 2026-12-11): see [Merging](#merging).
 - **Who wrote a version** (solved 2026-12-11). iOS has no git config, so the app has its own name and e-mail, asked for when a book is first open and suggested from the book's last version. Without them, versions fall back to the book's first author with `zadur@localhost`, as on a Mac without git config.
-- **What the spike leaves out.** The feedback inbox, and export (see licences). Experiments and milestones came on 2026-12-17; signing and timestamps, find, the book's details, copies and backups on 2026-12-18.
+- **What the spike leaves out.** Export (see licences). Experiments and milestones came on 2026-12-17; signing and timestamps, find, the book's details, copies, backups and the feedback inbox on 2026-12-18.
 - **HTTPS.** Works in the simulator (see [Name and token (HTTPS)](#name-and-token-https)). libgit2 uses Apple's SecureTransport here, which Apple deprecated long ago but still ships. libgit2 2.0 is in RC; check whether it keeps SecureTransport. Otherwise use mbedTLS with a CA bundle, or a custom libgit2 transport on `URLSession`.
 - **iOS life cycle.** The app asks iOS for a little more time when it's left during a sync (not tried on a device), and sync could run when the book opens or closes.
 - **Editor** (solved 2026-12-12): the Mac's editor, see [The editor](#the-editor).

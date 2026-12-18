@@ -60,6 +60,19 @@ struct CommentsSheet: View {
                         .font(.footnote)
                     }
                 }
+                Section {
+                    Button {
+                        model.feedbackAfterComments = true
+                        model.showsComments = false
+                    } label: {
+                        HStack {
+                            Label("Feedback", systemImage: "tray")
+                            Spacer()
+                            if model.openFeedbackCount > 0 { Text("\(model.openFeedbackCount) offen").foregroundStyle(Color.secondary) }
+                        }
+                    }
+                    .accessibilityHint("Was Leserinnen und Leser zurückgegeben haben")
+                }
                 ForEach(groups, id: \.sceneID) { group in
                     Section(group.title) {
                         ForEach(group.notes) { note in

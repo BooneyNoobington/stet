@@ -189,10 +189,11 @@ final class WebEditor: NSObject {
 
     /// Shows a passage: the cursor goes to its start, the passage is scrolled into the middle
     /// and marked for a moment. Not selected: a selection made while the keyboard is down puts
-    /// WebKit into a mode where taps no longer reach the text.
-    func show(from: Int, to: Int) async {
-        let script = "window.zadur.select(a, a); window.zadur.setSearchMatches([{from: a, to: b}], 0); return true"
-        _ = try? await call(script, ["a": from, "b": to])
+    /// WebKit into a mode where taps no longer reach the text. `focus` false: without bringing
+    /// up the keyboard.
+    func show(from: Int, to: Int, focus: Bool = true) async {
+        let script = "window.zadur[f ? 'select' : 'reveal'](a, a); window.zadur.setSearchMatches([{from: a, to: b}], 0); return true"
+        _ = try? await call(script, ["a": from, "b": to, "f": focus])
         try? await Task.sleep(for: .seconds(3))
         _ = try? await call("window.zadur.setSearchMatches([], -1); return true")
     }
