@@ -216,10 +216,6 @@ final class EditorController: NSObject, ObservableObject {
         try await call("window.zadur.insertComment(c); return true", ["c": comment])
     }
 
-    func commentRange(from: Int, to: Int, comment: String) async throws {
-        try await call("window.zadur.commentRange(a, b, c); return true", ["a": from, "b": to, "c": comment])
-    }
-
     /// In someone else's book new comments begin with "@Name: " (nil: without a name).
     func setCommentAuthor(_ name: String?) async {
         _ = try? await call("window.zadur.setCommentAuthor(n); return true", ["n": name ?? NSNull()])

@@ -20,6 +20,6 @@ let package = Package(
     targets: [
         .target(name: "ZadurKit", dependencies: ["Yams"]),
         .target(name: "ZadurCore", dependencies: ["ZadurKit", "Yams"], resources: [.copy("Resources")]),
-        .testTarget(name: "ZadurCoreTests", dependencies: ["ZadurCore", "ZadurKit"]),
+        .testTarget(name: "ZadurCoreTests", dependencies: ["ZadurCore", "ZadurKit"], resources: [.copy("Fixtures")]),
     ]
 )

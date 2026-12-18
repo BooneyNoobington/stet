@@ -877,10 +877,10 @@ enum SelfTest {
             // Today's text without the comment, as if it had been answered in the meantime.
             if let comment = session.notes.first(where: { $0.text == "Selbsttest-Kommentar" }) { await session.resolve(comment) }
             let entry = await session.importWord(exported.file, from: "Gisela", refersTo: exported.tag, note: "")
-            let wordComment = entry?.wordComments.first { $0.text == "Selbsttest-Kommentar" }
-            check(wordComment != nil && wordComment?.anchor.isEmpty == false, "wordCommentRead")
+            let wordComment = entry?.wordComments.firstIndex { $0.text == "Selbsttest-Kommentar" }
+            check(wordComment.map { entry?.wordComments[$0].anchor.isEmpty == false } == true, "wordCommentRead")
             if let entry, let wordComment {
-                let placed = await session.place(wordComment, of: entry)
+                let placed = await session.place([wordComment], of: entry).isEmpty
                 await session.loadNotes()
                 check(placed && session.notes.contains { $0.text == "Selbsttest-Kommentar" && $0.author == "Gisela" && $0.highlighted != nil }, "wordCommentPlacedAtItsPassage")
                 check(session.feedback.first { $0.id == entry.id }?.wordComments.first { $0.text == "Selbsttest-Kommentar" }?.placed == true, "wordCommentMarkedPlaced")
@@ -892,7 +892,7 @@ enum SelfTest {
         let photo = work.appendingPathComponent("Foto vom Ausdruck.jpg")
         try? Data("JPEG".utf8).write(to: photo)
         let note = session.addFeedback(from: "Horst", received: Date(), refersTo: session.latestExportTag, text: "Schön!", attachments: [photo])
-        check(note != nil && fm.fileExists(atPath: session.attachmentURL(note?.attachments.first ?? "-").path), "feedbackWithAttachment")
+        check(note != nil && fm.fileExists(atPath: session.attachmentURL(note?.attachments.first ?? "-")?.path ?? "-"), "feedbackWithAttachment")
         await session.saveVersion()
         check(((try? await book.git.log(limit: 1).first)?.subject.contains("Feedback")) == true, "feedbackInVersion")
         report["notesAfter"] = session.notes.count - notesBefore

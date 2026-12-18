@@ -29,6 +29,51 @@ final class NotesTests: XCTestCase {
     func testCommentSyntax() {
         XCTAssertEqual(CriticMarkup.comment("Zu lang\nfinde ich", author: "Gisela"), "{>>@Gisela: Zu lang finde ich<<}")
         XCTAssertEqual(CriticMarkup.comment("Gut", author: nil, around: "Satz"), "{==Satz==}{>>Gut<<}")
+        XCTAssertEqual(CriticMarkup.comment("Gut", author: ""), "{>>Gut<<}")
+        XCTAssertEqual(CriticMarkup.comment("Gut", author: "Gisela (Verlag: Test)"), "{>>@Gisela (Verlag Test): Gut<<}", "the name ends at the colon")
+    }
+
+    /// Where a comment on a passage goes, so that every comment can still be read afterwards.
+    func testPlacingKeepsEveryCommentReadable() {
+        func place(_ passage: String, in body: String) -> String {
+            guard let range = PassageFinder.find(passage, in: body) else { return "nicht gefunden" }
+            let edit = CriticMarkup.placing("Neu", author: "Gisela", at: range, in: body)
+            return (body as NSString).replacingCharacters(in: NSRange(location: edit.range.lowerBound, length: edit.range.count), with: edit.text)
+        }
+        let new = "{>>@Gisela: Neu<<}"
+        XCTAssertEqual(place("der Wind", in: "Es war der Wind."), "Es war {==der Wind==}\(new).")
+        // A reply: the same passage once more.
+        XCTAssertEqual(place("der Wind", in: "Es war {==der Wind==}{>>@Horst: Alt<<}."), "Es war {==der Wind==}{>>@Horst: Alt<<}\(new).")
+        // Overlapping another comment's passage, from either side and around it.
+        XCTAssertEqual(place("war der", in: "Es war {==der Wind==}{>>Alt<<}."), "Es war {==der Wind==}{>>Alt<<}\(new).")
+        XCTAssertEqual(place("Wind hier", in: "Es war {==der Wind==}{>>Alt<<} hier."), "Es war {==der Wind==}{>>Alt<<} hier\(new).")
+        XCTAssertEqual(place("Es war der Wind hier", in: "Es war {==der Wind==}{>>Alt<<} hier."), "Es war {==der Wind==}{>>Alt<<} hier\(new).")
+        // Over several paragraphs: the first one's part.
+        XCTAssertEqual(place("klopfte es. Niemand war da.", in: "Am Abend klopfte es.\n\nNiemand war da."), "Am Abend {==klopfte es.==}\(new)\n\nNiemand war da.")
+        // Emphasis stays whole, or the comment goes behind.
+        XCTAssertEqual(place("nicht der Wind", in: "Es war *nicht* der Wind."), "Es war {==*nicht* der Wind==}\(new).")
+        XCTAssertEqual(place("war nicht", in: "Es war **nicht** der Wind."), "Es {==war **nicht**==}\(new) der Wind.")
+        XCTAssertEqual(place("nicht", in: "Es war *nicht* der Wind."), "Es war *{==nicht==}\(new)* der Wind.")
+        XCTAssertEqual(place("Wind kam", in: "Es war *der Wind* kam."), "Es war *der Wind* kam\(new).")
+        XCTAssertEqual(place("der Wind", in: "Es war 🌊 *nicht* „der“ **Wind**"), "nicht gefunden")
+        XCTAssertEqual(place("Wind", in: "🌊 Es war der Wind."), "🌊 Es war der {==Wind==}\(new).")
+    }
+
+    /// Which of many: the one with the text around it as it was.
+    func testFindingTheRightOneOfMany() throws {
+        let texts = [("a", "Der Bus kam. Lene sah den Bus an. Der Busfahrer nickte."), ("b", "Später fuhr noch ein Bus vorbei, dann keiner mehr.")]
+        let finder = PassageFinder(texts)
+        func place(_ passage: String, _ before: String, _ after: String) -> String? {
+            finder.find(passage, surroundings: Surroundings(before: before, after: after)).map { "\($0.id)@\($0.range.lowerBound)" }
+        }
+        XCTAssertEqual(place("Bus", "Der Bus kam. Lene sah den ", " an. Der Busfahrer"), "a@26")
+        XCTAssertEqual(place("Bus", "Später fuhr noch ein ", " vorbei"), "b@21")
+        XCTAssertEqual(place("Bus", "Später fuhr wohl noch ein ", " vorbei, dann"), "b@21", "a word was taken out in front")
+        XCTAssertNil(place("Bus", "Am Morgen wartete der leere ", " schon lange"), "that sentence is gone: not just any Bus")
+        XCTAssertEqual(finder.find("Bus")?.range.lowerBound, 4, "knowing nothing, the first")
+        XCTAssertEqual(PassageFinder([("a", "Der Busfahrer sah den Bus.")]).find("Bus")?.range.lowerBound, 22, "whole words first")
+        // A long passage needs nothing around it.
+        XCTAssertNotNil(place("fuhr noch ein Bus vorbei, dann keiner", "ganz anders als", "früher einmal"))
     }
 
     func testFindingPassagesDespiteTypography() {
@@ -151,18 +196,99 @@ final class FeedbackTests: TempDirTestCase {
         options.commentsAsAnnotations = true
         let docx = try await Exporter.export(book, options: options, to: temp.appendingPathComponent("Rueck.docx"))
 
-        let comments = try await Book.wordComments(in: docx.file)
+        let found = try WordDocument.comments(in: docx.file), comments = found.map(\.comment)
         XCTAssertEqual(comments.map(\.author), ["Gisela", "Erika Muster"])
         XCTAssertEqual(comments.map(\.text), ["Zu direkt?", "TODO: Uhrzeit prüfen"])
         XCTAssertEqual(comments[1].anchor, "Die Lichter waren verschwunden.")
 
-        let located = try XCTUnwrap(book.locate(comments[1].anchor))
-        XCTAssertEqual(located.sceneID, book.manifest.sceneIDs[0])
         // The exported text had „…“; today's text has straight quotes – still found.
-        XCTAssertNotNil(book.locate("„Wo ist der Wärter?“, fragte sie"))
+        let finder = PassageFinder(book.manifest.textIDs.map { ($0, (try? book.readScene($0).body) ?? "") })
+        XCTAssertEqual(finder.find(comments[1].anchor)?.id, book.manifest.sceneIDs[0])
+        XCTAssertNotNil(finder.find("„Wo ist der Wärter?“, fragte sie"))
+        // A comment at a point (no passage): the words before it, right up to the point.
+        XCTAssertTrue(comments[0].anchor.hasPrefix("der Wärter?") && comments[0].anchor.hasSuffix(", fragte sie."), comments[0].anchor)
 
         // The export's version of the scene can be compared with today.
         let version = await book.version(ofScene: book.manifest.sceneIDs[0], at: docx.stamp.commit)
         XCTAssertNotNil(version)
+    }
+
+    /// Zadur's own export, commented in LibreOffice and sent back; the text has changed since.
+    func testPuttingAReturnedFilesCommentsBack() async throws {
+        let book = try await makeBook()
+        let file = try XCTUnwrap(Bundle.module.url(forResource: "Rueckgabe", withExtension: "docx", subdirectory: "Fixtures"))
+        let comments = try WordDocument.comments(in: file).map(\.comment)
+        let entry = try book.addFeedback(from: "Gisela", refersTo: nil, text: "", attachments: [file], wordComments: comments)
+        XCTAssertEqual(entry.openComments.count, 4)
+        let texts = [("eins", "Lene nahm den Bus. Lene kam an. Der Bus hielt am See."), ("zwei", "Der Bus fuhr gleich weiter. Dann war es still.\n\nAm Abend klopfte es.\n\nNiemand *war* da. Ende.\n\nDie Pforte stand offen.")]
+        let placement = CommentPlacement([0, 1, 2, 3], of: entry, surroundings: book.feedback.surroundings(of: entry), in: texts)
+        XCTAssertEqual(placement.placed, [0, 2])
+        XCTAssertEqual(placement.missing, [1, 3], "„Der Bus fuhr weiter.“ and „Tür stand offen“ were rewritten")
+        XCTAssertEqual(placement.texts.map(\.text), [
+            "Lene nahm den Bus. Lene kam an. Der {==Bus==}{>>@Gisela: Nur das Wort Zweiter Absatz<<} hielt am See.",
+            "Der Bus fuhr gleich weiter. Dann war es still.\n\nAm {==Abend klopfte es.==}{>>@Gisela: Zwei Absätze<<}\n\nNiemand *war* da. Ende.\n\nDie Pforte stand offen.",
+        ])
+        let last = try XCTUnwrap(placement.last)
+        XCTAssertEqual(last.id, "zwei")
+        XCTAssertEqual((placement.texts[1].text as NSString).substring(with: NSRange(location: last.range.lowerBound, length: last.range.count)),
+                       "{==Abend klopfte es.==}{>>@Gisela: Zwei Absätze<<}")
+        try book.feedback.markPlaced(placement.placed, of: entry)
+        XCTAssertEqual(book.feedbackEntries().first?.wordComments.map(\.placed), [true, false, true, false])
+    }
+
+    /// The same remark on the same word at two places: each at its own.
+    func testEqualCommentsGoToTheirOwnPlaces() throws {
+        let book = temp.appendingPathComponent("Buch.crea"), folder = FeedbackFolder(book: book)
+        let docx = try WordFile(body: """
+            <w:p>\(WordFile.text("Da war es plötzlich still. Und "))\(WordFile.commented("plötzlich", 1))\(WordFile.text(" kam der Wind. "))\(WordFile.commented("plötzlich", 2))\(WordFile.text(" rief Lene."))</w:p>
+            """, comments: [(1, "Gisela", "Wiederholung"), (2, "Gisela", "Wiederholung")]).write(to: temp.appendingPathComponent("Zurück.docx"))
+        let comments = try WordDocument.comments(in: docx).map(\.comment)
+        XCTAssertEqual(comments.count, 2)
+        XCTAssertEqual(comments[0], comments[1])
+        let entry = try folder.add(from: "Gisela", refersTo: nil, text: "", attachments: [docx], wordComments: comments)
+        let text = "Da war es plötzlich still. Und plötzlich kam der Wind. Plötzlich rief Lene."
+        let around = folder.surroundings(of: entry)
+        let second = CommentPlacement([1], of: entry, surroundings: around, in: [("a", text)])
+        XCTAssertEqual(second.texts.first?.text, "Da war es plötzlich still. Und plötzlich kam der Wind. {==Plötzlich==}{>>@Gisela: Wiederholung<<} rief Lene.")
+        try folder.markPlaced([1], of: entry)
+        let saved = try XCTUnwrap(folder.entry(entry.id))
+        XCTAssertEqual(saved.wordComments.map(\.placed), [false, true])
+        let both = CommentPlacement([0, 1], of: entry, surroundings: around, in: [("a", text)])
+        XCTAssertEqual(both.texts.first?.text, "Da war es plötzlich still. Und {==plötzlich==}{>>@Gisela: Wiederholung<<} kam der Wind. {==Plötzlich==}{>>@Gisela: Wiederholung<<} rief Lene.")
+    }
+
+    /// An entry may come from others: no path in it leads out of the attachments' folder.
+    func testAttachmentsStayInTheirFolder() throws {
+        let book = temp.appendingPathComponent("Buch.crea"), folder = FeedbackFolder(book: book)
+        var entry = try folder.add(from: "Gisela", refersTo: nil, text: "Gut.")
+        let precious = book.appendingPathComponent("manuscript.yaml"), outside = temp.appendingPathComponent("wichtig.txt")
+        for file in [precious, outside] { try Data("da".utf8).write(to: file) }
+        entry.attachments = ["manuscript.yaml/../../manuscript.yaml", "feedback/attachments/../../manuscript.yaml", "../../../wichtig.txt", outside.path, "..", ".", "", "feedback/attachments/"]
+        try folder.save(entry)
+        let loaded = try XCTUnwrap(folder.entries().first)
+        XCTAssertEqual(loaded.attachments.compactMap(folder.attachment), [])
+        try folder.delete(loaded)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: precious.path) && FileManager.default.fileExists(atPath: outside.path))
+        XCTAssertEqual(folder.entries(), [])
+        // As Zadur writes it, and as the Crea spec has it: only the name.
+        XCTAssertEqual(folder.attachment("feedback/attachments/Foto.jpg"), folder.attachment("Foto.jpg"))
+    }
+
+    /// Two photos of the same name both come along, and what can't be copied leaves nothing behind.
+    func testAttachmentsWithTheSameName() throws {
+        let folder = FeedbackFolder(book: temp.appendingPathComponent("Buch.crea")), fm = FileManager.default
+        var photos: [URL] = []
+        for (index, place) in ["a", "b"].enumerated() {
+            let file = temp.appendingPathComponent("\(place)/Foto.jpg")
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("Bild \(index)".utf8).write(to: file)
+            photos.append(file)
+        }
+        let entry = try folder.add(from: "", refersTo: nil, text: "", attachments: photos)
+        XCTAssertEqual(entry.attachments.map { FeedbackFolder.displayName(ofAttachment: $0, in: entry) }, ["Foto.jpg", "Foto-2.jpg"])
+        XCTAssertEqual(entry.attachments.compactMap(folder.attachment).compactMap { fm.contents(atPath: $0.path) }, [Data("Bild 0".utf8), Data("Bild 1".utf8)])
+        XCTAssertThrowsError(try folder.add(from: "Horst", refersTo: nil, text: "", attachments: [photos[0], temp.appendingPathComponent("fehlt.jpg")]))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.book.appendingPathComponent(FeedbackEntry.attachmentsFolder).path).count, 2)
+        XCTAssertEqual(folder.entries().count, 1)
     }
 }

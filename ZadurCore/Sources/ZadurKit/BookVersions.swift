@@ -64,6 +64,16 @@ public struct BookVersions {
         return Self.newestFirst(snapshots, versions)
     }
 
+    /// The scene as it was at `revision` (e.g. the version an export or feedback is about); nil
+    /// if it wasn't there yet.
+    public func version(ofScene id: String, at revision: String) async -> SceneVersion? {
+        let path = "\(SceneFile.folder)/\(id).md"
+        guard let commit = await engine.resolve(revision + "^{commit}"), await engine.show(path, at: commit) != nil,
+              let info = try? await engine.log(from: [commit], hiding: nil, path: nil, followRenames: false, limit: 1).first
+        else { return nil }
+        return SceneVersion(commit: info, path: path, isSnapshot: false)
+    }
+
     /// The scene's prose in `version` (without its front matter).
     public func text(of version: SceneVersion) async -> String? {
         guard let data = await engine.show(version.path, at: version.commit.hash) else { return nil }

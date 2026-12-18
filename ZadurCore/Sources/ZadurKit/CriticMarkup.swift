@@ -110,87 +110,61 @@ public enum CriticMarkup {
     /// `{>>@Name: text<<}`, or with a highlighted passage `{==passage==}{>>@Name: text<<}`.
     public static func comment(_ text: String, author: String?, around passage: String? = nil) -> String {
         let clean = text.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "<<}", with: "<< }")
-        let content = (author.map { "@\($0): " } ?? "") + clean
+        // The name ends at the first colon, and is at most 40 characters long (as in the editor).
+        let name = (author ?? "").replacingOccurrences(of: ":", with: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(40)
+        let content = (name.isEmpty ? "" : "@\(name): ") + clean
         if let passage, !passage.isEmpty { return "{==\(passage)==}{>>\(content)<<}" }
         return "{>>\(content)<<}"
     }
-}
 
-// MARK: - Finding a passage again
-
-/// Finds a passage (e.g. text a Word comment was attached to) in today's prose, ignoring the
-/// differences typography and Markdown make: straight vs. typographic quotes, dashes, ellipses,
-/// emphasis marks, CriticMarkup, line breaks and runs of spaces.
-public enum PassageFinder {
-    /// Normalised characters plus, for each, its UTF-16 offset in the original text.
-    static func normalise(_ text: String, skipMarkup: Bool) -> (chars: [Character], offsets: [Int]) {
-        var chars: [Character] = [], offsets: [Int] = []
-        let ns = text as NSString
-        var hidden = IndexSet()
-        if skipMarkup {
-            // CriticMarkup comments are not part of the visible text; highlight delimiters neither.
-            let comment = try! NSRegularExpression(pattern: #"\{>>[^\n]*?<<\}|\{==|==\}"#)
-            for m in comment.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-                hidden.insert(integersIn: m.range.location..<(m.range.location + m.range.length))
-            }
+    /// How a comment on a passage (a UTF-16 range of `body`) goes into the text: what to replace,
+    /// and with what. Normally `{==passage==}{>>…<<}`. A passage over several paragraphs is
+    /// highlighted in its first one, as the syntax ends with the line. Where that would tear
+    /// apart another comment's passage (or it's the same: a reply) or emphasis, the comment
+    /// comes right behind the passage instead.
+    public static func placing(_ text: String, author: String?, at range: Range<Int>, in body: String) -> (range: Range<Int>, text: String) {
+        let ns = body as NSString
+        let others = pattern.matches(in: body, range: NSRange(location: 0, length: ns.length)).map { $0.range.location..<NSMaxRange($0.range) }
+        let passage = firstLine(of: max(0, range.lowerBound)..<min(ns.length, max(range.lowerBound, range.upperBound)), in: ns)
+        if !others.contains(where: { $0.overlaps(passage) }), let whole = withEmphasis(passage, in: ns), !whole.isEmpty {
+            return (whole, comment(text, author: author, around: ns.substring(with: NSRange(location: whole.lowerBound, length: whole.count))))
         }
-        var offset = 0
-        var lastWasSpace = true
-        for character in text {
-            let length = String(character).utf16.count
-            defer { offset += length }
-            if hidden.contains(offset) { continue }
-            var c = character
-            switch c {
-            case "„", "“", "”", "»", "«", "\"": c = "\""
-            case "‚", "‘", "’", "›", "‹", "'": c = "'"
-            case "–", "—": c = "-"
-            case "*", "_": if skipMarkup { continue }
-            default: break
-            }
-            if c == "…" {
-                for _ in 0..<3 { chars.append("."); offsets.append(offset) }
-                lastWasSpace = false
-                continue
-            }
-            if c.isWhitespace {
-                if lastWasSpace { continue }
-                c = " "
-                lastWasSpace = true
-            } else {
-                lastWasSpace = false
-            }
-            chars.append(Character(c.lowercased()))
-            offsets.append(offset)
-        }
-        // "--" in the prose stands for a dash: treat as one.
-        var i = 0
-        while i + 1 < chars.count {
-            if chars[i] == "-" && chars[i + 1] == "-" { chars.remove(at: i + 1); offsets.remove(at: i + 1) } else { i += 1 }
-        }
-        return (chars, offsets)
+        var place = passage.upperBound
+        while let next = others.first(where: { $0.contains(place) }) { place = next.upperBound }
+        return (place..<place, comment(text, author: author))
     }
 
-    /// UTF-16 range of the first occurrence of `passage` in `text`, or nil.
-    public static func find(_ passage: String, in text: String) -> Range<Int>? {
-        let needle = normalise(passage, skipMarkup: false).chars
-        let trimmed = Array(needle.drop(while: { $0 == " " }).reversed().drop(while: { $0 == " " }).reversed())
-        guard trimmed.count >= 3 else { return nil }
-        let (haystack, offsets) = normalise(text, skipMarkup: true)
-        guard haystack.count >= trimmed.count else { return nil }
-        outer: for start in 0...(haystack.count - trimmed.count) {
-            for j in 0..<trimmed.count where haystack[start + j] != trimmed[j] { continue outer }
-            let lastIndex = start + trimmed.count - 1
-            let endOffset = offsets[lastIndex] + String(text.utf16Character(at: offsets[lastIndex])).utf16.count
-            return offsets[start]..<endOffset
-        }
-        return nil
+    private static func firstLine(of range: Range<Int>, in ns: NSString) -> Range<Int> {
+        let blank = CharacterSet.whitespacesAndNewlines
+        func isBlank(_ place: Int) -> Bool { Unicode.Scalar(ns.character(at: place)).map(blank.contains) ?? false }
+        var from = range.lowerBound, to = range.upperBound
+        while from < to, isBlank(from) { from += 1 }
+        let end = ns.rangeOfCharacter(from: .newlines, range: NSRange(location: from, length: to - from))
+        if end.location != NSNotFound { to = end.location }
+        while to > from, isBlank(to - 1) { to -= 1 }
+        return from..<to
     }
-}
 
-private extension String {
-    func utf16Character(at offset: Int) -> Character {
-        let index = String.Index(utf16Offset: offset, in: self)
-        return self[index]
+    /// The range with the `*` or `_` next to it that belong to one inside ("*nicht* so" for
+    /// "nicht* so"); nil if it begins or ends in the middle of emphasis.
+    private static func withEmphasis(_ range: Range<Int>, in ns: NSString) -> Range<Int>? {
+        var from = range.lowerBound, to = range.upperBound
+        for mark in ["*", "_"].map({ ($0 as NSString).character(at: 0) }) {
+            var runs: [Int: Int] = [:]  // how many runs of each length
+            var place = range.lowerBound
+            while place < range.upperBound {
+                var length = 0
+                while place + length < range.upperBound, ns.character(at: place + length) == mark { length += 1 }
+                if length > 0 { runs[length, default: 0] += 1 }
+                place += max(length, 1)
+            }
+            for (length, count) in runs where count % 2 == 1 {
+                func isRun(_ start: Int) -> Bool {
+                    start >= 0 && start + length <= ns.length && (start..<start + length).allSatisfy { ns.character(at: $0) == mark }
+                }
+                if isRun(from - length) { from -= length } else if isRun(to) { to += length } else { return nil }
+            }
+        }
+        return from..<to
     }
 }

@@ -240,7 +240,7 @@ private struct FeedbackDetail: View {
     let back: () -> Void
     @State private var selection = ""
     @State private var confirmDelete = false
-    @State private var notFound: Set<String> = []
+    @State private var notFound: Set<Int> = []
 
     var body: some View {
         ScrollView {
@@ -291,7 +291,7 @@ private struct FeedbackDetail: View {
                 if !entry.attachments.isEmpty {
                     Text("Anhänge").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     ForEach(entry.attachments, id: \.self) { path in
-                        AttachmentRow(url: session.attachmentURL(path))
+                        if let url = session.attachmentURL(path) { AttachmentRow(url: url) }
                     }
                 }
 
@@ -301,16 +301,15 @@ private struct FeedbackDetail: View {
                         Spacer()
                         Button("Alle an ihre Stelle") {
                             Task {
-                                for comment in entry.wordComments where !comment.placed {
-                                    if !(await session.place(comment, of: currentEntry)) { notFound.insert(comment.id) }
-                                }
+                                let current = currentEntry
+                                notFound = Set(await session.place(current.wordComments.indices.filter { !current.wordComments[$0].placed }, of: current))
                             }
                         }
                         .controlSize(.small)
                         .disabled(entry.wordComments.allSatisfy(\.placed))
                     }
-                    ForEach(entry.wordComments) { comment in
-                        wordCommentRow(comment)
+                    ForEach(entry.wordComments.indices, id: \.self) { index in
+                        wordCommentRow(index, entry.wordComments[index])
                     }
                 }
 
@@ -335,7 +334,7 @@ private struct FeedbackDetail: View {
         session.feedback.first { $0.id == entry.id } ?? entry
     }
 
-    private func wordCommentRow(_ comment: WordComment) -> some View {
+    private func wordCommentRow(_ index: Int, _ comment: WordComment) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(comment.author).font(.caption.weight(.semibold))
             Text(comment.text).font(.callout)
@@ -349,16 +348,16 @@ private struct FeedbackDetail: View {
                     if !comment.anchor.isEmpty {
                         Button("An die Stelle") {
                             Task {
-                                if !(await session.place(comment, of: currentEntry)) { notFound.insert(comment.id) }
+                                notFound.formUnion(await session.place([index], of: currentEntry))
                             }
                         }
                     }
-                    Button("An den Cursor") { Task { await session.placeAtCursor(comment, of: currentEntry) } }
+                    Button("An den Cursor") { Task { await session.placeAtCursor(index, of: currentEntry) } }
                         .disabled(session.selectedSceneID == nil)
                 }
             }
             .controlSize(.small)
-            if notFound.contains(comment.id) && !comment.placed {
+            if notFound.contains(index) && !comment.placed {
                 Text("Die Stelle steht so nicht mehr im Text – setz den Kommentar an den Cursor.")
                     .font(.caption).foregroundStyle(.orange)
             }
@@ -598,7 +597,7 @@ struct ImportWordSheet: View {
         .task {
             refersTo = session.latestExportTag
             do {
-                let read = try await Book.wordComments(in: url)
+                let read = try WordDocument.comments(in: url).map(\.comment)
                 comments = read
                 // The most frequent author is probably the person who sent it.
                 let counts = Dictionary(read.map { ($0.author, 1) }, uniquingKeysWith: +)

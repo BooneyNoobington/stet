@@ -104,7 +104,7 @@ extension BookSession {
         }
     }
 
-    func attachmentURL(_ path: String) -> URL { book.url.appendingPathComponent(path) }
+    func attachmentURL(_ path: String) -> URL? { book.feedback.attachment(path) }
 
     /// Inserts text from a feedback entry as a comment at the editor's cursor (or around its selection).
     func insertFeedbackComment(_ text: String, from author: String) async {
@@ -118,38 +118,54 @@ extension BookSession {
         }
     }
 
-    /// Puts a Word comment where its passage is today. Returns false if the passage wasn't found.
+    /// Puts Word comments (by their place in the entry's list) where their passages are today:
+    /// in the open scene as one edit that can be undone, in others in their files. Returns those
+    /// whose passages aren't in the text any more.
     @discardableResult
-    func place(_ comment: WordComment, of entry: FeedbackEntry) async -> Bool {
+    func place(_ comments: [Int], of entry: FeedbackEntry) async -> [Int] {
         await persist()
-        guard !comment.anchor.isEmpty, let location = book.locate(comment.anchor) else { return false }
-        if location.sceneID != selectedSceneID { await select(location.sceneID) }
-        let content = String(CriticMarkup.comment(comment.text, author: comment.author).dropFirst(3).dropLast(3))
+        let texts = manifest.textIDs.compactMap { id in (try? book.readScene(id)).map { (id: id, text: $0.body) } }
+        let placement = CommentPlacement(comments, of: entry, surroundings: book.feedback.surroundings(of: entry), in: texts)
+        guard let last = placement.last else { return placement.missing }
         do {
-            try await editor.commentRange(from: location.range.lowerBound, to: location.range.upperBound, comment: content)
+            for (id, text) in placement.texts {
+                if id == selectedSceneID {
+                    try await editor.replaceText(text)
+                } else {
+                    var scene = try book.readScene(id)
+                    scene.body = text
+                    try book.writeScene(scene)
+                }
+            }
+            hasChangesSinceVersion = true
             await persist()
-            markPlaced(comment, in: entry)
-            return true
+            reloadSceneInfo()
+            markPlaced(placement.placed, of: entry)
+            if last.id != selectedSceneID { await select(last.id) }
+            await editor.reveal(NSRange(location: last.range.lowerBound, length: 0))
         } catch {
             errorMessage = error.localizedDescription
-            return false
         }
+        return placement.missing
     }
 
     /// Puts a Word comment at the cursor (when its passage can't be found anymore).
-    func placeAtCursor(_ comment: WordComment, of entry: FeedbackEntry) async {
+    func placeAtCursor(_ index: Int, of entry: FeedbackEntry) async {
+        let comment = entry.wordComments[index]
         let text = comment.anchor.isEmpty ? comment.text : "„\(comment.anchor)“: \(comment.text)"
         await insertFeedbackComment(text, from: comment.author)
         await persist()
-        markPlaced(comment, in: entry)
+        markPlaced([index], of: entry)
     }
 
-    private func markPlaced(_ comment: WordComment, in entry: FeedbackEntry) {
-        guard var current = book.feedbackEntries().first(where: { $0.id == entry.id }),
-              let index = current.wordComments.firstIndex(where: { $0.id == comment.id })
-        else { return }
-        current.wordComments[index].placed = true
-        save(current)
+    private func markPlaced(_ comments: [Int], of entry: FeedbackEntry) {
+        do {
+            try book.feedback.markPlaced(comments, of: entry)
+            hasChangesSinceVersion = true
+            loadFeedback()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     /// Reads a returned Word document's comments into a new feedback entry (the file is attached).
@@ -157,7 +173,7 @@ extension BookSession {
         isBusy = true
         defer { isBusy = false }
         do {
-            let comments = try await Book.wordComments(in: url)
+            let comments = try WordDocument.comments(in: url).map(\.comment)
             return addFeedback(from: from, received: Date(), refersTo: refersTo, text: note, attachments: [url], wordComments: comments)
         } catch {
             errorMessage = error.localizedDescription

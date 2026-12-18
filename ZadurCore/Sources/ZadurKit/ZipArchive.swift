@@ -88,7 +88,7 @@ public enum ZipArchive {
         }
     }
 
-    private final class Reader {
+    final class Reader {
         let entries: [ZipCheck.Entry]
         private let handle: FileHandle
         private let size: UInt64
@@ -107,6 +107,16 @@ public enum ZipArchive {
         }
 
         deinit { try? handle.close() }
+
+        /// A file's contents, its name compared without regard to case (as in a Word document);
+        /// nil if there's no such file. Throws if it's larger than `limit`.
+        func contents(of name: String, atMost limit: UInt64) throws -> Data? {
+            guard let entry = entries.first(where: { $0.name.lowercased() == name.lowercased() }) else { return nil }
+            guard entry.size <= limit, !entry.encrypted else { throw Problem.damaged(name) }
+            var data = Data()
+            try read(entry) { data.append($0) }
+            return data
+        }
 
         /// Hands over an entry's contents piece by piece; throws if they aren't what the ZIP promises.
         func read(_ entry: ZipCheck.Entry, _ body: (Data) throws -> Void) throws {

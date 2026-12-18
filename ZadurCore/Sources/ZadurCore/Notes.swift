@@ -1,9 +1,9 @@
 import Foundation
 
 extension Book {
-    /// All comments and TODOs, in reading order.
+    /// All comments and TODOs, in reading order, those in the book's pages too.
     public func notes() -> [NoteItem] {
-        manifest.sceneIDs.flatMap { id -> [NoteItem] in
+        manifest.textIDs.flatMap { id -> [NoteItem] in
             guard let scene = try? readScene(id) else { return [] }
             return CriticMarkup.notes(in: scene.body, sceneID: id, sceneTitle: scene.displayTitle)
         }
@@ -29,16 +29,5 @@ extension Book {
         guard let body = CriticMarkup.removing(note, from: scene.body) else { return }
         scene.body = body
         try writeScene(scene)
-    }
-}
-
-extension Book {
-    /// Where a passage is today: scene and UTF-16 range in its prose.
-    public func locate(_ passage: String) -> (sceneID: String, range: Range<Int>)? {
-        for id in manifest.sceneIDs {
-            guard let scene = try? readScene(id), let range = PassageFinder.find(passage, in: scene.body) else { continue }
-            return (id, range)
-        }
-        return nil
     }
 }
