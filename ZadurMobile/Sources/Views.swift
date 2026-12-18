@@ -397,8 +397,11 @@ struct BookView: View {
     @State private var showsStats = false
     @State private var showsTimeline = false
     @State private var showsProofs = false
+    @State private var showsSpelling = false
     @State private var asksForAuthor = false
     @State private var deleting: SceneRow?
+    /// The contents beside the text, also upright (`.automatic` would hide them there).
+    @State private var columns = NavigationSplitViewVisibility.all
 
     /// iPhone: the contents list and the scene are never side by side.
     private var isCompact: Bool { sizeClass == .compact }
@@ -462,52 +465,18 @@ struct BookView: View {
 
     var body: some View {
         @Bindable var model = model
-        NavigationSplitView {
-            List(selection: $model.selectedSceneID) {
-                if !model.contents.front.isEmpty {
-                    Section("Buchanfang") {
-                        ForEach(model.contents.front) { pageRow($0) }
-                    }
-                }
-                ForEach(model.chapters) { chapter in
-                    if let part = chapter.partTitle {
-                        Text(part.uppercased()).font(.caption.bold()).foregroundStyle(.secondary)
-                    }
-                    Section {
-                        ForEach(chapter.scenes) { sceneRow($0, in: chapter) }
-                            .onMove { model.moveScenes(inChapter: chapter.id, from: $0, to: $1) }
-                            // A new order draws the chapter anew: otherwise the list moves the
-                            // dragged row a second time and shows the old order.
-                            .id(chapter.scenes.map(\.id))
-                    } header: {
-                        HStack {
-                            Text(chapter.title)
-                            Spacer()
-                            Menu {
-                                chapterMenu(chapter)
-                            } label: {
-                                Image(systemName: "ellipsis.circle").imageScale(.large).padding(.vertical, 4)
-                            }
-                            .accessibilityLabel("Kapitel „\(chapter.title)“")
-                        }
-                        .contextMenu { chapterMenu(chapter) }
-                    }
-                }
-                if !model.contents.back.isEmpty {
-                    Section("Buchende") {
-                        ForEach(model.contents.back) { pageRow($0) }
-                    }
-                }
-                if !model.contents.unplaced.isEmpty {
-                    Section {
-                        ForEach(model.contents.unplaced) { sceneRow($0, in: nil) }
-                    } header: {
-                        Text("Nicht zugeordnet")
-                    } footer: {
-                        Text("Szenen, die in keinem Kapitel stehen. Lange drücken: in ein Kapitel verschieben.")
-                    }
+        @Bindable var find = model.find
+        NavigationSplitView(columnVisibility: $columns) {
+            Group {
+                // Two lists: in one, the selected row would stay marked at its place.
+                if find.isActive {
+                    List { FindResults() }
+                } else {
+                    List(selection: $model.selectedSceneID) { contents }
                 }
             }
+            .searchable(text: $find.query, isPresented: $find.isPresented, prompt: "Im ganzen Buch suchen")
+            .onSubmit(of: .search) { Task { await find.submit() } }
             .navigationTitle(model.bookTitle ?? "")
             // Tap the book's title: what's about the whole book, and its versions (the Mac's
             // version menu).
@@ -516,6 +485,7 @@ struct BookView: View {
                     Button("Buch-Details …", systemImage: "book.closed") { showsBookDetails = true }
                     Button("Statistik", systemImage: "chart.bar") { showsStats = true }
                     Button("Zeitleiste", systemImage: "calendar") { showsTimeline = true }
+                    Button("Rechtschreibung", systemImage: "textformat.abc") { showsSpelling = true }
                     Button("Nachweise", systemImage: "checkmark.seal") { showsProofs = true }
                 }
                 VersionMenuItems()
@@ -526,7 +496,7 @@ struct BookView: View {
                 }
                 if isCompact { bookActions }
             }
-            .safeAreaInset(edge: .bottom) {
+            .bottomBar {
                 HStack {
                     VStack(alignment: .leading, spacing: 6) {
                         // Which version is open, while it's an experiment.
@@ -582,6 +552,10 @@ struct BookView: View {
             }
             .toolbar { bookActions }
         }
+        .background {
+            // ⌘F with a keyboard; a short selection becomes the search, as on the Mac.
+            Button("Im ganzen Buch suchen") { startFinding() }.keyboardShortcut("f").opacity(0).accessibilityHidden(true)
+        }
         // Not the editor while a version is saved: the keyboard would go away (git changing
         // the files locks the editor itself, see `changingFiles`).
         .onChange(of: model.revision, initial: true) {
@@ -621,6 +595,7 @@ struct BookView: View {
         .sheet(isPresented: $showsStats) { StatsSheet { showsStats = false } }
         .sheet(isPresented: $showsTimeline) { TimelineSheet { showsTimeline = false } }
         .sheet(isPresented: $showsProofs) { ProofSheet() }
+        .sheet(isPresented: $showsSpelling) { SpellingSheet() }
         .sheet(item: $model.versionSheet) { VersionSheetView(sheet: $0) }
         .sheet(isPresented: $model.showsWiki) { WikiSheet() }
         .sheet(isPresented: $model.showsComments) { CommentsSheet() }
@@ -633,6 +608,60 @@ struct BookView: View {
                     .background(.regularMaterial, in: Capsule())
                     .padding()
                     .allowsHitTesting(false)  // the "+" below stays usable
+            }
+        }
+    }
+
+    private func startFinding() {
+        let selected = model.editor.selectionForWiki
+        if !selected.isEmpty { model.find.query = selected }
+        columns = .all
+        model.find.isPresented = true
+    }
+
+    /// The table of contents: the book's pages and chapters.
+    @ViewBuilder private var contents: some View {
+        if !model.contents.front.isEmpty {
+            Section("Buchanfang") {
+                ForEach(model.contents.front) { pageRow($0) }
+            }
+        }
+        ForEach(model.chapters) { chapter in
+            if let part = chapter.partTitle {
+                Text(part.uppercased()).font(.caption.bold()).foregroundStyle(.secondary)
+            }
+            Section {
+                ForEach(chapter.scenes) { sceneRow($0, in: chapter) }
+                    .onMove { model.moveScenes(inChapter: chapter.id, from: $0, to: $1) }
+                    // A new order draws the chapter anew: otherwise the list moves the
+                    // dragged row a second time and shows the old order.
+                    .id(chapter.scenes.map(\.id))
+            } header: {
+                HStack {
+                    Text(chapter.title)
+                    Spacer()
+                    Menu {
+                        chapterMenu(chapter)
+                    } label: {
+                        Image(systemName: "ellipsis.circle").imageScale(.large).padding(.vertical, 4)
+                    }
+                    .accessibilityLabel("Kapitel „\(chapter.title)“")
+                }
+                .contextMenu { chapterMenu(chapter) }
+            }
+        }
+        if !model.contents.back.isEmpty {
+            Section("Buchende") {
+                ForEach(model.contents.back) { pageRow($0) }
+            }
+        }
+        if !model.contents.unplaced.isEmpty {
+            Section {
+                ForEach(model.contents.unplaced) { sceneRow($0, in: nil) }
+            } header: {
+                Text("Nicht zugeordnet")
+            } footer: {
+                Text("Szenen, die in keinem Kapitel stehen. Lange drücken: in ein Kapitel verschieben.")
             }
         }
     }
@@ -754,7 +783,10 @@ struct SceneEditor: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if keyboardShown { FormatBar(editor: model.editor) }
+                if keyboardShown, model.editor.hasFocus { FormatBar(editor: model.editor) }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if model.find.isActive { FindBar() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 keyboardShown = true
@@ -767,5 +799,16 @@ struct SceneEditor: View {
                 await model.openInEditor(sceneID)
             }
             .onDisappear { Task { await model.persistEditor() } }
+    }
+}
+
+private extension View {
+    /// A row below a list that scrolls behind it: with the system's fade where there is one.
+    @ViewBuilder func bottomBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        if #available(iOS 26, *) {
+            safeAreaBar(edge: .bottom, content: bar)
+        } else {
+            safeAreaInset(edge: .bottom) { bar().background(.bar) }
+        }
     }
 }

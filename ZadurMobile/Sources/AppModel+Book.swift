@@ -79,14 +79,14 @@ extension AppModel {
     func convertQuotes() async {
         quoteConversion = nil
         guard let style = book?.manifest.quoteStyle else { return }
-        guard let result = await changeEveryText({ QuoteConversion.converted($0, to: style) }) else { return }
+        guard let result = await changeEveryText({ QuoteConversion.converted($1, to: style) }) else { return }
         say(QuoteConversion.done(marks: result.places, scenes: result.scenes))
     }
 
     /// Changes the text of every scene and book page (`change` gives the new text and in how many
     /// places it differs). The state before is kept as a snapshot, so each scene's Verlauf can
     /// bring it back; in the open scene it's one edit that can be undone. Nil if git is busy.
-    func changeEveryText(_ change: (String) -> (text: String, count: Int)) async -> (places: Int, scenes: Int)? {
+    func changeEveryText(_ change: (_ sceneID: String, _ text: String) -> (text: String, count: Int)) async -> (places: Int, scenes: Int)? {
         guard let book, !busy else {
             if book != nil { say(Self.busyMessage, problem: true) }
             return nil
@@ -95,7 +95,7 @@ extension AppModel {
         var places = 0, scenes = 0, changed = Set<String>()
         for id in book.textOrder {
             guard var scene = try? book.readScene(id) else { continue }
-            let (text, count) = change(scene.body)
+            let (text, count) = change(id, scene.body)
             guard count > 0 else { continue }
             do {
                 if try await !replaceInEditor(id, with: text) {

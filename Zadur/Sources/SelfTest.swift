@@ -657,7 +657,7 @@ enum SelfTest {
         let searchStart = Date()
         await session.find.searchNow()
         report["findMatchesForUnd"] = session.find.matches.count
-        report["findScenesWithMatches"] = session.find.sceneCount
+        report["findScenesWithMatches"] = session.find.found.sceneCount
         report["findMs"] = Int(Date().timeIntervalSince(searchStart) * 1000)
         check(!session.find.matches.isEmpty, "findInRealBook")
         await session.find.hide()

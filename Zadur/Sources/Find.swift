@@ -7,11 +7,6 @@ import SwiftUI
 /// only those. "Ersetzen" is undoable with ⌘Z; "Alle ersetzen" saves a snapshot first.
 @MainActor
 final class FindController: ObservableObject {
-    struct Match: Equatable {
-        let sceneID: String
-        let range: NSRange
-    }
-
     @Published var isVisible = false
     @Published var showsReplace = false {
         didSet { if oldValue != showsReplace { scheduleSearch(reveal: false) } }
@@ -20,7 +15,9 @@ final class FindController: ObservableObject {
         didSet { if oldValue != query { scheduleSearch(reveal: true) } }
     }
     @Published var replacement = ""
-    @Published private(set) var matches: [Match] = []
+    /// What was found (shared with the iPad: `BookSearch`).
+    @Published private(set) var found = BookSearch()
+    var matches: [BookSearch.Match] { found.matches }
     @Published private(set) var current: Int?
     /// Changes when the search field should get the keyboard focus.
     @Published private(set) var focusRequest = 0
@@ -38,14 +35,7 @@ final class FindController: ObservableObject {
         self.session = session
     }
 
-    var sceneCount: Int { Set(matches.map(\.sceneID)).count }
-
-    var status: String {
-        guard !query.isEmpty else { return "" }
-        if matches.isEmpty { return "Nicht gefunden" }
-        if let current { return "\(current + 1) von \(matches.count)" }
-        return matches.count == 1 ? "1 Treffer" : "\(matches.count) Treffer"
-    }
+    var status: String { query.isEmpty ? "" : found.status(current: current) }
 
     // MARK: Showing
 
@@ -66,7 +56,7 @@ final class FindController: ObservableObject {
     func hide() async {
         isVisible = false
         searchTask?.cancel()
-        matches = []
+        found = BookSearch()
         current = nil
         await session?.editor.setSearchMatches([], current: nil)
         session?.editor.focus()
@@ -105,32 +95,32 @@ final class FindController: ObservableObject {
         searchPending = false
         let query = self.query
         guard isVisible, !query.isEmpty else {
-            matches = []
+            found = BookSearch()
             current = nil
             await session.editor.setSearchMatches([], current: nil)
             return
         }
         let caseSensitive = showsReplace
-        var found: [Match] = []
+        var texts: [(id: String, text: String)] = []
         for id in session.textOrder {
             let text = id == session.selectedSceneID
                 ? ((try? await session.editor.text()) ?? "")
                 : ((try? session.book.readScene(id).body) ?? "")
-            found += TextSearch.ranges(of: query, in: text, caseSensitive: caseSensitive).map { Match(sceneID: id, range: $0) }
+            texts.append((id, text))
         }
+        let found = BookSearch(query, caseSensitive: caseSensitive, in: texts)
         guard query == self.query, caseSensitive == showsReplace else { return }
         let cursor: Int
         if let from { cursor = from } else { cursor = await session.editor.selection().location }
-        matches = found
-        let here = found.indices.filter { found[$0].sceneID == session.selectedSceneID }
-        current = here.first { found[$0].range.location >= cursor } ?? here.first
+        self.found = found
+        current = found.index(in: session.selectedSceneID, from: cursor)
         await highlight()
-        if reveal, let current { await session.editor.reveal(found[current].range) }
+        if reveal, let current { await session.editor.reveal(matches[current].range) }
     }
 
     private func highlight() async {
         guard let session else { return }
-        let here = matches.indices.filter { matches[$0].sceneID == session.selectedSceneID }
+        let here = found.indices(in: session.selectedSceneID)
         await session.editor.setSearchMatches(here.map { matches[$0].range }, current: current.flatMap { here.firstIndex(of: $0) })
     }
 
@@ -149,23 +139,9 @@ final class FindController: ObservableObject {
             searchTask?.cancel()
             await search(reveal: false)
         }
-        guard let session, !matches.isEmpty else {
+        guard let session, let index = found.index(after: current, in: session.selectedSceneID, forward: forward) else {
             NSSound.beep()
             return
-        }
-        let index: Int
-        if let current {
-            index = (current + (forward ? 1 : matches.count - 1)) % matches.count
-        } else {
-            // Nothing in this scene: the next scene with a match, in reading order (and round).
-            let order = session.textOrder
-            let here = order.firstIndex(of: session.selectedSceneID ?? "") ?? -1
-            let position = { (match: Match) in order.firstIndex(of: match.sceneID) ?? 0 }
-            if forward {
-                index = matches.firstIndex { position($0) > here } ?? 0
-            } else {
-                index = matches.lastIndex { position($0) < here } ?? matches.count - 1
-            }
         }
         await go(to: index)
     }
@@ -242,7 +218,7 @@ final class FindController: ObservableObject {
         }
         await session.persist()
         session.sceneFilesChanged()
-        session.showToast(.init(message: "\(total)-mal ersetzt, in \(scenes == 1 ? "einer Szene" : "\(scenes) Szenen"). Der Stand davor ist als Schnappschuss im Verlauf."))
+        session.showToast(.init(message: BookSearch.replaced(total, scenes: scenes)))
         await search(reveal: false)
     }
 }
@@ -335,21 +311,13 @@ private struct FindBar: View {
         .onAppear { focus = .query }
         .onChange(of: find.focusRequest) { focus = .query }
         .onChange(of: focus) { find.searchFieldHasFocus = focus == .query }
-        .confirmationDialog(replaceAllTitle, isPresented: $confirmReplaceAll) {
+        .confirmationDialog(find.found.replaceAllQuestion(with: find.replacement), isPresented: $confirmReplaceAll) {
             Button(find.replacement.isEmpty ? "Alle löschen" : "Alle ersetzen", role: find.replacement.isEmpty ? .destructive : nil) {
                 Task { await find.replaceAll() }
             }
             Button("Abbrechen", role: .cancel) {}
         } message: {
-            Text("Vorher sichert Zadur einen Schnappschuss: Im Verlauf jeder Szene lässt sich der alte Stand wiederherstellen.")
+            Text(BookSearch.replaceAllExplanation)
         }
-    }
-
-    private var replaceAllTitle: String {
-        let places = find.matches.count == 1 ? "einer Stelle" : "\(find.matches.count) Stellen"
-        let scenes = find.sceneCount == 1 ? "einer Szene" : "\(find.sceneCount) Szenen"
-        return find.replacement.isEmpty
-            ? "„\(find.query)“ an \(places) in \(scenes) löschen?"
-            : "„\(find.query)“ an \(places) in \(scenes) durch „\(find.replacement)“ ersetzen?"
     }
 }

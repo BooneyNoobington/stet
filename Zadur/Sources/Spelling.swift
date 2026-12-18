@@ -59,24 +59,6 @@ final class SpellingChecker {
     }
 }
 
-/// A word the dictionary doesn't know (or a hint), everywhere it occurs in the book.
-struct SpellingIssue: Identifiable, Equatable {
-    struct Occurrence: Identifiable, Equatable {
-        let sceneID: String
-        let range: NSRange
-        let before: String
-        let after: String
-        var id: String { "\(sceneID)-\(range.location)" }
-    }
-
-    let word: String
-    var occurrences: [Occurrence]
-    /// For hints: the replacement and why.
-    var suggestion: String?
-    var reason: String?
-    var id: String { word }
-}
-
 extension BookSession {
     // MARK: While writing
 
@@ -178,22 +160,22 @@ extension BookSession {
     /// Into the book's word list: right in this book, on every Mac (it travels with the book).
     func allowWord(_ word: String) {
         changeStructure { try book.allowWord(word) }
-        dropFromReview(word)
         refreshSpellingVocabulary()
+        dropFromReview(word)
     }
 
     /// Until the book is closed.
     func ignoreWord(_ word: String) {
         ignoredWords.insert(word)
-        dropFromReview(word)
         refreshSpellingVocabulary()
+        dropFromReview(word)
     }
 
     /// Into macOS's dictionary (all apps on this Mac).
     func learnWord(_ word: String) {
         spelling?.learn(word)
-        dropFromReview(word)
         refreshSpellingVocabulary()
+        dropFromReview(word)
     }
 
     func disallowWord(_ word: String) {
@@ -202,7 +184,7 @@ extension BookSession {
     }
 
     private func dropFromReview(_ word: String) {
-        spellingIssues.removeAll { $0.word == word }
+        spellingReview.drop(word) { spelling?.isMisspelled($0) ?? true }
     }
 
     // MARK: The whole book
@@ -213,44 +195,19 @@ extension BookSession {
         isReviewingSpelling = true
         defer { isReviewingSpelling = false }
         await persist()
-        var issues: [String: SpellingIssue] = [:]
+        var scenes: [(id: String, text: String, finds: SpellingReview.Finds)] = []
         // The story and the book pages (dedication, afterword …), in the book's order.
         for id in manifest.textIDs {
             guard let body = try? book.readScene(id).body else { continue }
-            let ns = body as NSString
-            for (range, word) in spelling.misspellings(in: body) {
-                let occurrence = SpellingIssue.Occurrence(sceneID: id, range: range,
-                                                          before: Self.context(ns, before: range), after: Self.context(ns, after: range))
-                issues[word, default: SpellingIssue(word: word, occurrences: [])].occurrences.append(occurrence)
-            }
-            for hint in hints(in: body) {
-                let occurrence = SpellingIssue.Occurrence(sceneID: id, range: hint.range,
-                                                          before: Self.context(ns, before: hint.range), after: Self.context(ns, after: hint.range))
-                issues[hint.word, default: SpellingIssue(word: hint.word, occurrences: [], suggestion: hint.suggestion, reason: hint.reason)]
-                    .occurrences.append(occurrence)
-            }
+            scenes.append((id, body, spellingFinds(in: body, spelling)))
             await Task.yield()
         }
-        spellingIssues = issues.values.sorted {
-            $0.occurrences.count != $1.occurrences.count
-                ? $0.occurrences.count > $1.occurrences.count
-                : $0.word.localizedCaseInsensitiveCompare($1.word) == .orderedAscending
-        }
+        spellingReview = SpellingReview(scenes)
         spellingReviewed = Date()
     }
 
-    private static func context(_ text: NSString, before range: NSRange) -> String {
-        let start = max(0, range.location - 40)
-        let piece = text.substring(with: NSRange(location: start, length: range.location - start))
-        let line = piece.components(separatedBy: "\n").last ?? piece
-        return (start > 0 && line == piece ? "…" : "") + line
-    }
-
-    private static func context(_ text: NSString, after range: NSRange) -> String {
-        let end = min(text.length, NSMaxRange(range) + 40)
-        let piece = text.substring(with: NSRange(location: NSMaxRange(range), length: end - NSMaxRange(range)))
-        let line = piece.components(separatedBy: "\n").first ?? piece
-        return line + (end < text.length && line == piece ? "…" : "")
+    private func spellingFinds(in text: String, _ spelling: SpellingChecker) -> SpellingReview.Finds {
+        .init(misspellings: spelling.misspellings(in: text), hints: hints(in: text))
     }
 
     /// Opens the scene in the main window and selects the word.
@@ -263,33 +220,33 @@ extension BookSession {
         await editor.select(from: occurrence.range.location, to: NSMaxRange(occurrence.range))
     }
 
-    /// Replaces the word everywhere it was found. The open scene changes in the editor (undoable),
-    /// the others on disk (the previous text stays in the history).
+    /// Replaces the word everywhere it is now, in the scenes it was found in. The open scene
+    /// changes in the editor (one undoable edit), the others on disk (the previous text stays in
+    /// the history).
     func replaceEverywhere(_ issue: SpellingIssue, with replacement: String) async {
+        guard let spelling else { return }
         await persist()
         var replaced = 0
-        for (sceneID, occurrences) in Dictionary(grouping: issue.occurrences, by: \.sceneID) {
-            let backwards = occurrences.sorted { $0.range.location > $1.range.location }
-            if sceneID == selectedSceneID {
-                guard let text = try? await editor.text() else { continue }
-                let ns = text as NSString
-                for occurrence in backwards where NSMaxRange(occurrence.range) <= ns.length && ns.substring(with: occurrence.range) == issue.word {
-                    try? await editor.replaceRange(from: occurrence.range.location, to: NSMaxRange(occurrence.range), with: replacement)
-                    replaced += 1
+        for sceneID in manifest.textIDs where issue.sceneIDs.contains(sceneID) {
+            let isOpen = sceneID == selectedSceneID
+            var scene = try? book.readScene(sceneID)
+            guard let text = isOpen ? try? await editor.text() : scene?.body else { continue }
+            let ranges = spellingFinds(in: text, spelling).ranges(of: issue.word)
+            let changed = SpellingReview.replacing(ranges, in: text, with: replacement)
+            if !ranges.isEmpty {
+                if isOpen {
+                    guard (try? await editor.replaceRanges(ranges, with: replacement)) != nil else { continue }
+                } else {
+                    scene?.body = changed
+                    guard let scene else { continue }
+                    changeStructure { try book.writeScene(scene) }
                 }
-            } else if var scene = try? book.readScene(sceneID) {
-                let body = NSMutableString(string: scene.body)
-                for occurrence in backwards where NSMaxRange(occurrence.range) <= body.length && body.substring(with: occurrence.range) == issue.word {
-                    body.replaceCharacters(in: occurrence.range, with: replacement)
-                    replaced += 1
-                }
-                scene.body = body as String
-                changeStructure { try book.writeScene(scene) }
+                replaced += ranges.count
             }
+            spellingReview.update(sceneID, text: changed, finds: spellingFinds(in: changed, spelling))
         }
         await persist()
-        dropFromReview(issue.word)
-        showToast(Toast(message: "„\(issue.word)“ an \(replaced) \(replaced == 1 ? "Stelle" : "Stellen") durch „\(replacement)“ ersetzt"))
+        showToast(Toast(message: SpellingIssue.replaced(issue.word, with: replacement, count: replaced)))
     }
 }
 
@@ -301,7 +258,7 @@ struct SpellingWindow: View {
     var body: some View {
         Group {
             if let session = model.session {
-                SpellingReview(session: session)
+                SpellingList(session: session)
             } else {
                 ContentUnavailableView("Kein Buch geöffnet", systemImage: "textformat.abc",
                                        description: Text("Die Rechtschreibung prüft Zadur für ein Buch. Öffne zuerst ein Buch."))
@@ -311,7 +268,7 @@ struct SpellingWindow: View {
     }
 }
 
-private struct SpellingReview: View {
+private struct SpellingList: View {
     @ObservedObject var session: BookSession
     @State private var selection: String?
 
@@ -376,7 +333,7 @@ private struct SpellingIssueDetail: View {
         Form {
             Section {
                 Text(issue.word).font(.title2)
-                Text(issue.occurrences.count == 1 ? "Kommt einmal vor." : "Kommt \(issue.occurrences.count)-mal vor.")
+                Text(issue.frequency)
                     .foregroundStyle(.secondary)
                 if let reason = issue.reason {
                     Label(reason, systemImage: "info.circle").foregroundStyle(.secondary)
@@ -418,7 +375,7 @@ private struct SpellingIssueDetail: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(session.titles[occurrence.sceneID] ?? occurrence.sceneID)
                                 .font(.caption).foregroundStyle(.secondary)
-                            Text(occurrence.before) + Text(issue.word).bold().foregroundColor(.red) + Text(occurrence.after)
+                            Text(occurrence.excerpt.before) + Text(issue.word).bold().foregroundColor(.red) + Text(occurrence.excerpt.after)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())

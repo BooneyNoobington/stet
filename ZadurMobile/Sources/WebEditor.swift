@@ -60,6 +60,8 @@ final class WebEditor: NSObject {
     /// The marked word the cursor is on: suggestions above the keyboard, where a Mac has the
     /// right-click menu.
     private(set) var spellingAtCursor: SpellingHelp?
+    /// The text has the keyboard (not the search field, say): the format bar shows.
+    private(set) var hasFocus = false
 
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored var onChange: (() -> Void)?
@@ -193,6 +195,26 @@ final class WebEditor: NSObject {
         _ = try? await call(script, ["a": from, "b": to])
         try? await Task.sleep(for: .seconds(3))
         _ = try? await call("window.zadur.setSearchMatches([], -1); return true")
+    }
+
+    /// Highlights what a search found in the scene, the current match stronger.
+    func setSearchMatches(_ ranges: [NSRange], current: Int?) async {
+        let list = ranges.map { ["from": $0.location, "to": NSMaxRange($0)] }
+        _ = try? await call("window.zadur.setSearchMatches(l, c); return true", ["l": list, "c": current ?? -1])
+    }
+
+    /// Scrolls a passage into the middle and puts the cursor at its start, without taking the
+    /// keyboard (and without selecting it, see `show`).
+    func reveal(_ range: NSRange) async {
+        _ = try? await call("window.zadur.reveal(a, a); return true", ["a": range.location])
+    }
+
+    /// The selection, or the cursor.
+    func selection() async -> NSRange {
+        guard isReady, let value = (try? await call("return window.zadur.selection()")) as? [String: Any],
+              let from = (value["from"] as? NSNumber)?.intValue, let to = (value["to"] as? NSNumber)?.intValue
+        else { return NSRange(location: 0, length: 0) }
+        return NSRange(location: from, length: max(0, to - from))
     }
 
     /// The wiki's names, for underlining (see editor/src/wiki.ts).
@@ -354,6 +376,8 @@ extension WebEditor: WKScriptMessageHandler {
                 help = helpWithSpelling?(NSRange(location: from, length: to - from), word, marked["kind"] as? String == "hint")
             }
             if help != spellingAtCursor { spellingAtCursor = help }
+        case "focus":
+            hasFocus = body["focused"] as? Bool ?? false
         case "openWiki":
             if let id = body["id"] as? String { onOpenWiki?(id) }
         case "format":

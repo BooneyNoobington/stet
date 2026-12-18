@@ -84,7 +84,8 @@ final class BookSession: ObservableObject {
     var spellCheckTask: Task<Void, Never>?
     /// "Ignorieren": words left alone until the book is closed.
     var ignoredWords: Set<String> = []
-    @Published var spellingIssues: [SpellingIssue] = []
+    @Published var spellingReview = SpellingReview()
+    var spellingIssues: [SpellingIssue] { spellingReview.issues }
     /// Apostrophe hints in the open scene (for the right-click menu).
     var currentHints: [SpellingHint] = []
     @Published var isReviewingSpelling = false

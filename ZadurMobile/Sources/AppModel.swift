@@ -147,6 +147,9 @@ final class AppModel {
     }
     var renaming: Renaming?
 
+    /// Find and replace in the whole book.
+    let find = BookFind()
+
     /// "Anführungszeichen angleichen", asked before it changes the book's texts.
     var quoteConversion: QuoteConversion?
 
@@ -233,7 +236,7 @@ final class AppModel {
     /// The writing pane (the Mac's editor), made when the first scene opens.
     @ObservationIgnored private var madeEditor: WebEditor?
     /// The scene in the editor, and its text as last loaded or written to disk.
-    @ObservationIgnored private var editorSceneID: String?
+    @ObservationIgnored private(set) var editorSceneID: String?
     @ObservationIgnored private var editorBody: String?
     /// Typed since the editor's text was last written to disk.
     @ObservationIgnored private var editorDirty = false
@@ -256,10 +259,13 @@ final class AppModel {
     var showsComments = false
     @ObservationIgnored private var wikiTermsTask: Task<Void, Never>?
     /// The spelling check of the open book (iOS's dictionaries, the Mac's rules).
-    @ObservationIgnored private var spelling: SpellChecker?
+    @ObservationIgnored private(set) var spelling: SpellChecker?
+    /// Every unknown word of the book, while its list is open.
+    var spellingReview = SpellingReview()
+    var spellingReviewState = SpellingReviewState.checking(0)
     @ObservationIgnored private var spellCheckTask: Task<Void, Never>?
     /// "Ignorieren": until the book is closed.
-    @ObservationIgnored private var ignoredWords: Set<String> = []
+    @ObservationIgnored private(set) var ignoredWords: Set<String> = []
     @ObservationIgnored private var currentHints: [SpellingHint] = []
     /// Checks put off while iOS loads its dictionaries (see `SpellChecker.isReady`).
     @ObservationIgnored private var spellingRetries = 0
@@ -301,6 +307,7 @@ final class AppModel {
         try? FileManager.default.createDirectory(at: Self.booksFolder, withIntermediateDirectories: true)
         Self.removeSSHLeftovers()
         refreshLocalBooks()
+        find.model = self
         DeviceSigning.onFailure = { [weak self] reason in Task { @MainActor in self?.signingProblem = reason } }
     }
 
@@ -638,6 +645,7 @@ final class AppModel {
 
     func closeBook() async {
         await takeSnapshot()
+        find.finish()
         activeMinutes = []
         stats = nil
         snapshotTimer?.cancel()
@@ -700,6 +708,7 @@ final class AppModel {
         if let id = selectedSceneID, !book.hasText(id) { selectedSceneID = nil }
         await refreshVersions()
         Task { await loadProofInfo(opened: opened) }
+        find.textChanged()
         record("\(book.title): \(contents.totalWords) Wörter, \(contents.chapters.count) Kapitel")
     }
 
@@ -949,6 +958,7 @@ final class AppModel {
                 pendingPassage = nil
                 Task { await editor.show(from: passage.range.location, to: passage.range.location + passage.range.length) }
             }
+            await find.sceneShown(id)
         } catch {
             status = error.localizedDescription
             isProblem = true
@@ -975,8 +985,20 @@ final class AppModel {
         return true
     }
 
+    /// Every text of the book in its order as it is now, the open scene's as typed.
+    func texts() async -> [(id: String, text: String)] {
+        guard let book else { return [] }
+        let open = editorSceneID
+        let typed = open != nil && editor.isReady ? try? await editor.text() : nil
+        return book.textOrder.compactMap { id in
+            if id == open, id == editorSceneID, let typed { return (id, typed) }
+            return (try? book.readScene(id).body).map { (id, $0) }
+        }
+    }
+
     private func editorChanged() {
         editorDirty = true
+        find.textChanged()
         scheduleSpellCheck()
         pendingWrite?.cancel()
         pendingWrite = Task {
@@ -1212,12 +1234,14 @@ final class AppModel {
     func allowWord(_ word: String) {
         changeStructure { try $0.updateManifest { $0.allowWord(word) } }
         refreshSpellingVocabulary()
+        dropFromSpellingReview(word)
     }
 
     /// Until the book is closed.
     func ignoreWord(_ word: String) {
         ignoredWords.insert(word)
         refreshSpellingVocabulary()
+        dropFromSpellingReview(word)
     }
 
     // MARK: The wiki
@@ -1338,7 +1362,7 @@ final class AppModel {
     }
 
     /// Opens a scene and shows a passage in it.
-    private func show(_ range: NSRange?, in sceneID: String) {
+    func show(_ range: NSRange?, in sceneID: String) {
         pendingPassage = range.map { (sceneID, $0) }
         if selectedSceneID == sceneID {
             Task { await openInEditor(sceneID) }

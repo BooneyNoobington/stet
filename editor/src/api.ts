@@ -11,6 +11,8 @@ export type HostMessage =
   | { type: "changed" }
   | { type: "stats"; words: number; characters: number }
   | { type: "activity" }
+  /** The text got or lost the keyboard (Zadur mobile shows its format bar only then). */
+  | { type: "focus"; focused: boolean }
   | { type: "openWiki"; id: string }
   /** Esc in the text (the host closes its find bar; the key goes on to the app as well). */
   | { type: "escape" }

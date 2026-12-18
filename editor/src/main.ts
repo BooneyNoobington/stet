@@ -103,6 +103,7 @@ function postCursor(state: EditorState) {
 }
 
 function onUpdate(update: ViewUpdate) {
+  if (update.focusChanged) post({ type: "focus", focused: update.view.hasFocus });
   if ((update.docChanged || update.selectionSet) && !quiet) postFormat(update.state);
   if (
     (update.docChanged ||
