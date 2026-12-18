@@ -3,8 +3,17 @@ import ZadurKit
 
 @main
 struct ZadurMobileApp: App {
-    @State private var model = AppModel()
+    @State private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        let servers = DefaultsServerTrust()
+        ServerTrust.store = servers
+        let model = AppModel()
+        // Books from before this was recorded: their servers were set up here.
+        if !servers.hasRecords { servers.begin(with: model.localBooks.flatMap(\.serverAddresses)) }
+        _model = State(initialValue: model)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -17,10 +26,13 @@ struct ZadurMobileApp: App {
         .onChange(of: scenePhase) { _, phase in
             // iOS may end an app in the background at any time: what's typed goes to disk first,
             // and into a snapshot.
-            guard phase != .active else { return }
+            guard phase != .active else { return model.cameBack() }
+            let left = phase == .background
+            if left { model.isAway = true }
             let time = BackgroundTime("Szene sichern")
             Task {
                 await model.takeSnapshot()  // writes it to disk first
+                if left { model.sendByItself() }  // the snapshot too
                 time.end()
             }
         }
@@ -420,15 +432,17 @@ struct BookView: View {
             }
             .disabled(model.busy)
             if model.hasServer {
-                // Touch and hold for the server's address.
+                // Touch and hold for how it stands, and the server's address.
                 Menu {
-                    Button {
-                        model.askForNewAddress()
-                    } label: {
-                        Label("Serveradresse ändern …", systemImage: "server.rack")
+                    Section(model.serverDetail) {
+                        Button {
+                            model.askForNewAddress()
+                        } label: {
+                            Label("Serveradresse ändern …", systemImage: "server.rack")
+                        }
                     }
                 } label: {
-                    Label("Abgleichen", systemImage: "arrow.triangle.2.circlepath")
+                    Label(model.serverTaskNote?.text ?? "Abgleichen", systemImage: model.serverTaskNote?.symbol ?? "arrow.triangle.2.circlepath")
                 } primaryAction: {
                     Task { await model.sync() }
                 }
@@ -524,10 +538,21 @@ struct BookView: View {
                             .accessibilityLabel("Experiment „\(model.branchName)“")
                             .accessibilityHint("Fassung wechseln, Experimente, Meilensteine")
                         }
+                        // What syncing by itself left to the writer.
+                        if let task = model.serverTaskNote {
+                            Button {
+                                Task { await model.sync() }
+                            } label: {
+                                Label(task.text, systemImage: task.symbol)
+                                    .font(.footnote.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                        }
                         Button {
                             showsStats = true
                         } label: {
-                            Text((model.totalWords == 1 ? "1 Wort" : "\(model.totalWords) Wörter") + (model.hasServer ? "" : " · nur auf diesem \(AppModel.deviceName)"))
+                            let note = model.hasServer ? model.serverNote : "nur auf diesem \(AppModel.deviceName)"
+                            Text((model.totalWords == 1 ? "1 Wort" : "\(model.totalWords) Wörter") + (note.map { " · " + $0 } ?? ""))
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
@@ -614,6 +639,13 @@ struct BookView: View {
             Text(model.isSaved(scene: scene.id)
                  ? "\(what) verschwindet aus dem Buch. Alle gesicherten Versionen bleiben im Verlauf erhalten."
                  : "\(what) ist noch in keiner Version gesichert und ist dann verloren.")
+        }
+        .alert("Mit diesem Server abgleichen?", isPresented: Binding(get: { model.unknownServer != nil }, set: { if !$0 { model.unknownServer = nil } }),
+               presenting: model.unknownServer) { _ in
+            Button("Abgleichen") { Task { await model.trustServer() } }
+            Button("Abbrechen", role: .cancel) {}
+        } message: { address in
+            Text("Dieses Buch nennt einen Server, den dieses \(AppModel.deviceName) noch nicht kennt: \(address)\n\nDas ganze Buch geht dorthin. Stimm nur zu, wenn es dein Server ist.")
         }
         .sheet(isPresented: $asksForAuthor) { AuthorSheet() }
         .sheet(item: $model.serverTask) { ServerSheet(task: $0) }

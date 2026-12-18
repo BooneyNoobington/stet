@@ -76,7 +76,7 @@ struct LibraryView: View {
         }
         .alert("Buch von diesem Gerät löschen?", isPresented: Binding(get: { model.deletion != nil }, set: { if !$0 { model.deletion = nil } }),
                presenting: model.deletion) { deletion in
-            Button("Löschen", role: .destructive) { model.delete(deletion.url) }
+            Button("Löschen", role: .destructive) { Task { await model.delete(deletion.url) } }
             Button("Abbrechen", role: .cancel) {}
         } message: { deletion in
             let title = model.localBooks.first { $0.url == deletion.url }?.title ?? deletion.url.deletingPathExtension().lastPathComponent
@@ -186,6 +186,14 @@ struct SettingsSheet: View {
                     Text("Rechtschreibung")
                 } footer: {
                     Text("Mit den Wörterbüchern von iOS, in der Sprache des Buchs. Namen aus dem Wiki gelten als richtig, ebenso Wörter, die du für ein Buch erlaubst. Die reisen mit dem Buch und gelten auch auf dem Mac.")
+                }
+
+                Section {
+                    Toggle("Von selbst abgleichen", isOn: $model.syncsByItself)
+                } header: {
+                    Text("Server")
+                } footer: {
+                    Text("Beim Öffnen eines Buchs holt Zadur, was andere Geräte gesichert haben. Nach dem Sichern, beim Schließen und wenn du die App verlässt, sendet es, was hier neu ist. Haben beide Seiten Neues, entscheidest du.")
                 }
 
                 Section {

@@ -67,6 +67,7 @@ extension AppModel {
             try await book.versions(author: author).startExperiment(named: name, carryChanges: carryChanges, save: saving(book))
             try book.reload()
             try await show(book)
+            sendByItself()
             status = "Experiment „\(branchName)“ gestartet. Die Hauptfassung bleibt, wie sie ist."
         }
     }
@@ -80,6 +81,7 @@ extension AppModel {
             if try await book.versions(author: author).switchTo(target, save: saving(book)) {
                 try book.reload()
                 try await show(book)
+                sendByItself()
                 status = isOnExperiment ? "Experiment „\(branchName)“ geöffnet." : "Hauptfassung geöffnet."
             }
         }
@@ -91,6 +93,7 @@ extension AppModel {
         await perform("Ablegen") {
             if try await book.versions(author: author).shelve(experiment.branch, save: saving(book)) { try book.reload() }
             try await show(book)
+            sendByItself()
             status = "„\(experiment.name)“ abgelegt. Unter „Abgelegte Experimente“ lässt es sich zurückholen."
         }
     }
@@ -100,6 +103,7 @@ extension AppModel {
         await perform("Zurückholen", keepsText: true) {
             try await book.versions(author: author).unshelve(experiment.branch)
             try await show(book)
+            sendByItself()
             status = "„\(experiment.name)“ ist wieder da."
         }
     }
@@ -185,7 +189,7 @@ extension AppModel {
             let fallback = book.fallbackAuthor.name
             let milestone = try await book.versions(author: author).setMilestone(name: name, note: note, fallbackName: fallback, save: saving(book))
             try await show(book)
-            status = "Meilenstein „\(milestone?.name ?? name)“ gesetzt." + (hasServer ? " „Abgleichen“ sendet ihn." : "")
+            status = "Meilenstein „\(milestone?.name ?? name)“ gesetzt." + (hasServer && !syncsByItself ? " „Abgleichen“ sendet ihn." : "")
             if milestone != nil { milestoneSet() }
         }
     }

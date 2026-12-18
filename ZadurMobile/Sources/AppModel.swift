@@ -48,8 +48,9 @@ struct Contents {
 /// A book in the library.
 struct LocalBook: Identifiable, Hashable {
     let url: URL
-    /// False while the book is only on this device.
-    let hasServer: Bool
+    /// Where it's synced; none while the book is only on this device.
+    let serverAddresses: [String]
+    var hasServer: Bool { !serverAddresses.isEmpty }
     /// From the manifest; the folder's name if that can't be read.
     var title: String
     var authors: [String] = []
@@ -62,7 +63,7 @@ struct LocalBook: Identifiable, Hashable {
     /// Reads what the shelf shows from the book's manifest.
     init(url: URL) {
         self.url = url
-        hasServer = (try? GitRepository.open(url))?.originAddress != nil
+        serverAddresses = (try? GitRepository.open(url))?.serverAddresses ?? []
         let manifest = (try? Data(contentsOf: url.appendingPathComponent(Manifest.fileName)))
             .flatMap { try? Manifest.parse(String(decoding: $0, as: UTF8.self)) }
         let name = url.deletingPathExtension().lastPathComponent
@@ -214,6 +215,22 @@ final class AppModel {
     @ObservationIgnored var signingProblem: String?
 
     private(set) var bookTitle: String?
+    /// How the open book stands to its server (QuietSync.swift).
+    var serverState = ServerState.unknown
+    /// Sync when a book opens and closes, after saving, and when the app is left.
+    var syncsByItself = UserDefaults.standard.object(forKey: "syncsByItself") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(syncsByItself, forKey: "syncsByItself")
+            if syncsByItself { syncByItself() }
+        }
+    }
+    /// The server of a book this device hasn't synced yet, asked about before the first time.
+    var unknownServer: String?
+    @ObservationIgnored private(set) lazy var quiet = QuietSync { [weak self] request, cancellation in await self?.syncQuietly(request, cancellation) }
+    @ObservationIgnored private(set) lazy var network = NetworkWatch { [weak self] in self?.networkChanged() }
+    @ObservationIgnored private var isBringingIn = false
+    /// The app is in the background.
+    @ObservationIgnored var isAway = false
     /// False while the open book is only on this device.
     private(set) var hasServer = false
     /// The open book's server, if it has one.
@@ -496,6 +513,7 @@ final class AppModel {
     /// `keepsText`: the scenes' files stay as they are (saving a version, sending), so the
     /// writer can go on typing.
     func perform(_ label: String, keepsText: Bool = false, _ action: () async throws -> Void) async {
+        await broughtIn()
         guard !busy else { return }
         busy = true
         changingFiles = !keepsText
@@ -517,6 +535,44 @@ final class AppModel {
             isProblem = true
             record("\(label) fehlgeschlagen: \(error.localizedDescription)")
         }
+    }
+
+    /// Runs `work`, which brings in the server's versions by itself, while nothing else works on
+    /// the book, with the scenes' files locked if they change. As `perform`, but without a word,
+    /// and nil if something else is going on. What the writer starts meanwhile waits the moment
+    /// it takes (`broughtIn`).
+    func bringingIn<T>(changesFiles: Bool, _ work: () async throws -> T?) async rethrows -> T? {
+        guard !busy else { return nil }
+        busy = true
+        changingFiles = changesFiles
+        isBringingIn = true
+        defer {
+            busy = false
+            changingFiles = false
+            isBringingIn = false
+        }
+        return try await work()
+    }
+
+    private func broughtIn() async {
+        while isBringingIn {
+            try? await Task.sleep(for: .milliseconds(20))
+            await Task.yield()
+        }
+    }
+
+    /// Takes the cursor out of the text and waits until the editor has told of everything typed.
+    func settleEditor() async {
+        guard let madeEditor, madeEditor.isReady else { return }
+        if madeEditor.hasFocus { madeEditor.hideKeyboard() }
+        _ = await madeEditor.selection()
+    }
+
+    /// Puts the open scene into the editor again after its file changed, before anything can be
+    /// typed into the old text.
+    func reloadEditor() async {
+        guard let id = editorSceneID, id == selectedSceneID, book?.hasText(id) == true else { return }
+        await openInEditor(id)
     }
 
     static let busyMessage = "Das ging gerade nicht: Zadur sichert oder gleicht noch ab. Bitte gleich noch einmal."
@@ -552,10 +608,11 @@ final class AppModel {
                 books.first { (try? GitRepository.open($0.url))?.originAddress == address }?.url
             }
             if let existing {
+                ServerTrust.store.trust(address)
                 let book = try await background { try MobileBook(url: existing) }
                 try await show(book)
                 serverTask = nil
-                status = "Das Buch war schon auf diesem Gerät. „Abgleichen“ holt Neues vom Server."
+                status = "Das Buch war schon auf diesem Gerät." + (syncsByItself ? "" : " „Abgleichen“ holt Neues vom Server.")
                 return
             }
             let book = try await timed("Klonen \(name)") {
@@ -572,6 +629,7 @@ final class AppModel {
             try? await book.fetchNotes(credentials: credentials)
             _ = try? await versions.integrateExperiments(remote: GitRepository.remoteName, current: await versions.currentBranch()) {}
             keep(login, for: address)
+            ServerTrust.store.trust(address)
             refreshLocalBooks()
             serverTask = nil
             try await show(book)
@@ -602,8 +660,10 @@ final class AppModel {
                 try book.connect(to: address, author: author, credentials: credentials)
             }
             keep(login, for: address)
+            ServerTrust.store.trust(address)
             serverTask = nil
             try await show(book)
+            serverState = .done(Date())
             status = "Verbunden. Das Buch und seine ganze Geschichte sind jetzt auch auf dem Server."
         }
     }
@@ -617,8 +677,11 @@ final class AppModel {
         await perform("Adresse ändern", keepsText: true) {
             let address = address.trimmingCharacters(in: .whitespacesAndNewlines), login = sheetLogin
             let credentials = credentials(for: address, login: login)
-            try await timed("Neue Serveradresse") { try book.changeServer(to: address, credentials: credentials) }
+            try await quiet.alone(cancelling: true) {
+                try await timed("Neue Serveradresse") { try book.changeServer(to: address, credentials: credentials) }
+            }
             keep(login, for: address)
+            ServerTrust.store.trust(address)
             record("Neue Serveradresse: \(address)")
             serverTask = nil
             changed = true
@@ -636,6 +699,8 @@ final class AppModel {
 
     /// Asks before deleting a book from this device (`deletion`), saying what isn't on the server.
     func askToDelete(_ url: URL) async {
+        // What was written last may still be on its way to the server.
+        await quiet.stop(url, patience: .seconds(5))
         let work = try? await background { () throws -> (versions: Int, unsavedChanges: Bool, hasServer: Bool) in
             let repository = try GitRepository.open(url)
             let work = try repository.unsentWork()
@@ -656,7 +721,8 @@ final class AppModel {
         deletion = Deletion(url: url, warning: warning)
     }
 
-    func delete(_ url: URL) {
+    func delete(_ url: URL) async {
+        await quiet.stop(url)
         do { try FileManager.default.removeItem(at: url) } catch { status = error.localizedDescription }
         refreshLocalBooks()
     }
@@ -669,7 +735,9 @@ final class AppModel {
     }
 
     func closeBook() async {
+        await broughtIn()
         await takeSnapshot()
+        sendByItself()
         find.finish()
         activeMinutes = []
         stats = nil
@@ -710,6 +778,8 @@ final class AppModel {
         bookTitle = nil
         hasServer = false
         serverAddress = nil
+        serverState = .unknown
+        unknownServer = nil
         contents = Contents()
         versions = []
         selectedSceneID = nil
@@ -737,6 +807,7 @@ final class AppModel {
         revision += 1
         if let id = selectedSceneID, !book.hasText(id) { selectedSceneID = nil }
         await refreshVersions()
+        if opened { syncByItself() }
         Task {
             await loadProofInfo(opened: opened)
             if opened { await backUpIfDue() }
@@ -1104,6 +1175,7 @@ final class AppModel {
     /// git is busy with the book (a sync saves a version anyway).
     func takeSnapshot() async {
         await persistEditor()
+        await broughtIn()
         guard let book, !busy else { return }
         let url = book.url, author = author ?? book.fallbackAuthor
         do {
@@ -1520,15 +1592,24 @@ final class AppModel {
         guard hasServer, let address = book.server else { serverTask = .connect; return }
         // Books that came over SSH need their HTTPS address first.
         guard !ServerSheet.isSSH(address) else { askForNewAddress(); return }
+        // The book may be someone else's, and the server theirs: nothing goes there unasked.
+        if let unknown = book.serverAddresses.first(where: { !ServerTrust.store.isTrusted($0) }) { unknownServer = unknown; return }
         await perform("Abgleichen") {
             let credentials = credentials(for: address, login: login), author = author, minutes = activeMinutes.count
             let result: MobileBook.SyncResult
             do {
-                result = try await book.sync(author: author, activeMinutes: minutes, credentials: credentials)
+                result = try await quiet.alone(cancelling: true) {
+                    try await book.sync(author: author, activeMinutes: minutes, credentials: credentials)
+                }
             } catch let error as LoginError {
+                serverState = .needsLogin
                 askForLogin(at: address, error.problem, given: login)
                 throw error
+            } catch {
+                serverState = error is ServerUnreachable ? .unreachable(error.localizedDescription) : .problem(error.localizedDescription)
+                throw error
             }
+            serverState = .done(Date())
             keep(login, for: address)
             loginRequest = nil
             if result.saved != nil { activeMinutes.removeAll() }
@@ -1538,9 +1619,11 @@ final class AppModel {
             case .fastForwarded(let count): status = count == 1 ? "1 neue Version vom Server übernommen." : "\(count) neue Versionen vom Server übernommen."
             case .merged: status = Self.mergedStatus
             case .undecided(let merge):
+                serverState = .needsMerge
                 openMerge = OpenMerge(merge: merge, decisions: MergeNotes(book: book.url).decisions(for: merge) ?? MergeDecisions())
                 status = ""
             case .mainWaits:
+                serverState = .needsMerge
                 status = "Die Hauptfassung hat hier und auf dem Server Neues. In der Hauptfassung bringt „Abgleichen“ beides zusammen."
             }
             let came = result.experiments.updated.count
@@ -1550,10 +1633,19 @@ final class AppModel {
             if let warning = result.experiments.warnings.first {
                 status = warning
                 isProblem = true
+                if case .done = serverState { serverState = .problem(warning) }
             }
             try await show(book)
+            await reloadEditor()
             if case .merged = result.integration { versionSaved() } else if result.saved != nil { versionSaved() }
         }
+    }
+
+    /// The writer knows the server this book names: from now on it's used like any other.
+    func trustServer() async {
+        unknownServer = nil
+        for address in book?.serverAddresses ?? [] { ServerTrust.store.trust(address) }
+        await sync()
     }
 
     /// Opens the login sheet, with the name this device knows for that server.
@@ -1589,10 +1681,10 @@ final class AppModel {
         openMerge = nil
         switch source {
         case .server:
-            isProblem = true
-            status = "Noch nicht zusammengeführt. „Abgleichen“ macht weiter."
+            // The line below the contents goes on reminding (`serverTaskNote`).
+            say("Noch nicht zusammengeführt. „Abgleichen“ macht weiter.")
         case .experiment(_, let name):
-            status = "„\(name)“ ist nicht übernommen. Die Hauptfassung ist, wie sie war."
+            say("„\(name)“ ist nicht übernommen. Die Hauptfassung ist, wie sie war.")
         }
     }
 
@@ -1615,10 +1707,12 @@ final class AppModel {
                 return
             }
             do {
-                _ = try await book.push(credentials: credentials)
+                _ = try await quiet.alone(cancelling: true) { try await book.push(credentials: credentials) }
             } catch {
+                serverState = error is ServerUnreachable ? .unreachable(error.localizedDescription) : .problem(error.localizedDescription)
                 throw NotSent(reason: error)
             }
+            serverState = .done(Date())
             status = Self.mergedStatus
             versionSaved()
         }
@@ -1633,6 +1727,11 @@ final class AppModel {
     func runSpikeIfAsked() async {
         let defaults = UserDefaults.standard
         guard let steps = defaults.string(forKey: "spikeSteps")?.split(separator: ",").map(String.init) else { return }
+        await quiet.alone(cancelling: true) { await runSpike(steps) }
+    }
+
+    private func runSpike(_ steps: [String]) async {
+        let defaults = UserDefaults.standard
         if let address = defaults.string(forKey: "spikeAddress") { self.address = address }
         var results: [String: Any] = ["address": address, "libgit2": LibGit2.version, "started": ISO8601DateFormatter().string(from: Date())]
         var timings: [String: Double] = [:]
@@ -1733,9 +1832,13 @@ final class AppModel {
 final class BackgroundTime {
     private var task = UIBackgroundTaskIdentifier.invalid
 
-    init(_ label: String) {
+    /// `expired`: the time is up, and what's still going on has to stop.
+    init(_ label: String, expired: (@MainActor () -> Void)? = nil) {
         task = UIApplication.shared.beginBackgroundTask(withName: label) { [weak self] in
-            MainActor.assumeIsolated { self?.end() }
+            MainActor.assumeIsolated {
+                expired?()
+                self?.end()
+            }
         }
     }
 

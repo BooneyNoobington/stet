@@ -310,6 +310,11 @@ extension BookVersions {
         }
     }
 
+    /// What to say of an experiment that has new versions here and on the server.
+    public func wentOnApart(_ branch: String) async -> String {
+        "„\(await displayName(ofBranch: branch))“ wurde auf mehreren Geräten bearbeitet und wird erst einmal nicht abgeglichen."
+    }
+
     /// What a sync did with the experiments.
     public struct ExperimentSync: Equatable {
         /// Branches that came new from the server or moved forward to its versions.
@@ -369,7 +374,7 @@ extension BookVersions {
                 }
                 result.updated.append(branch)
             case .diverged:
-                result.warnings.append("„\(await displayName(ofBranch: branch))“ wurde auf mehreren Geräten bearbeitet und wird erst einmal nicht abgeglichen.")
+                result.warnings.append(await wentOnApart(branch))
             case .same, .ahead:
                 break
             }

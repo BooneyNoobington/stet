@@ -15,7 +15,16 @@ struct LibGit2Error: Error, LocalizedError {
 
 enum LibGit2 {
     /// libgit2 has to be set up once per process.
-    static let setUp: Void = { git_libgit2_init() }()
+    static let setUp: Void = {
+        git_libgit2_init()
+        setTimeouts(connecting: 10, waiting: 60)
+    }()
+
+    /// How long a server may take to answer (seconds), at first and later on. Without it libgit2
+    /// waits 75 seconds for a server that isn't there, and for ever once it has connected.
+    static func setTimeouts(connecting: Double, waiting: Double) {
+        zadur_set_server_timeouts(Int32(connecting * 1000), Int32(waiting * 1000))
+    }
 
     static var version: String {
         var major: Int32 = 0, minor: Int32 = 0, revision: Int32 = 0
@@ -63,9 +72,21 @@ struct Author: Equatable {
     static func fallback(_ name: String) -> Author { Author(name: name, email: placeholderEmail) ?? Author(name: "Zadur", email: placeholderEmail)! }
 }
 
+/// Ends what is being fetched or sent, from any thread: as soon as the server sends something, or
+/// at the latest when it has had its time (`LibGit2.setTimeouts`).
+final class Cancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool { lock.withLock { cancelled } }
+    func cancel() { lock.withLock { cancelled = true } }
+    func check() throws { if isCancelled { throw CancellationError() } }
+}
+
 /// State shared with libgit2's C callbacks during one network operation.
 final class RemoteContext {
     let credentials: GitCredentials
+    private let cancellation: Cancellation
     /// The server's address, for the server's name in messages.
     var address: String?
     private(set) var credentialRequests = 0
@@ -79,8 +100,15 @@ final class RemoteContext {
     private(set) var receivedObjects = 0
     private(set) var receivedBytes = 0
 
-    init(credentials: GitCredentials = GitCredentials()) {
+    init(credentials: GitCredentials = GitCredentials(), cancellation: Cancellation = Cancellation()) {
         self.credentials = credentials
+        self.cancellation = cancellation
+    }
+
+    /// What libgit2's progress callbacks return: less than zero ends the operation.
+    private static func goesOn(_ payload: UnsafeMutableRawPointer?) -> Int32 {
+        guard let payload else { return 0 }
+        return Unmanaged<RemoteContext>.fromOpaque(payload).takeUnretainedValue().cancellation.isCancelled ? GIT_EUSER.rawValue : 0
     }
 
     func install(_ callbacks: inout git_remote_callbacks) {
@@ -100,8 +128,11 @@ final class RemoteContext {
             let context = Unmanaged<RemoteContext>.fromOpaque(payload).takeUnretainedValue()
             context.receivedObjects = Int(stats.pointee.received_objects)
             context.receivedBytes = Int(stats.pointee.received_bytes)
-            return 0
+            return RemoteContext.goesOn(payload)
         }
+        callbacks.sideband_progress = { _, _, payload in RemoteContext.goesOn(payload) }
+        callbacks.pack_progress = { _, _, _, payload in RemoteContext.goesOn(payload) }
+        callbacks.push_transfer_progress = { _, _, _, payload in RemoteContext.goesOn(payload) }
         callbacks.push_update_reference = { refname, status, payload in
             guard let payload, let status else { return 0 }
             let context = Unmanaged<RemoteContext>.fromOpaque(payload).takeUnretainedValue()
@@ -143,6 +174,8 @@ final class RemoteContext {
 
     func check(_ code: Int32, _ operation: String) throws {
         guard code < 0 else { return }
+        let failed = git_error_last()?.pointee.klass
+        try cancellation.check()
         if let loginProblem {
             throw LoginError(problem: loginProblem, server: address.flatMap(ServerLogins.server(of:))?.name ?? "Der Server")
         }
@@ -151,6 +184,11 @@ final class RemoteContext {
         let server = address.flatMap(ServerLogins.server(of:))?.name ?? "Der Server"
         if last.contains("status code: 403") { throw ServerRefusal.forbidden(server: server) }
         if last.contains("status code: 404") { throw ServerRefusal.notFound }
+        if code == GIT_TIMEOUT.rawValue || last.hasPrefix("failed to connect to")
+            || (failed == Int32(GIT_ERROR_NET.rawValue) && !["remote ", "server doesn't", "unexpected p"].contains(where: last.hasPrefix))
+            || ["502", "503", "504"].contains(where: { last.contains("status code: \($0)") }) {
+            throw ServerUnreachable(server: server, detail: last)
+        }
         throw LibGit2.error(code, operation, detail: failure)
     }
 }
@@ -590,11 +628,12 @@ final class GitRepository {
 
     /// Fetches the server's branches into `refs/remotes/origin/*`, its milestones, and its notes
     /// into `refs/notes/origin/*` (`BookVersions.mergeNotes` brings them into this device's), and
-    /// returns the refs the server has (`refs/heads/…`, `refs/tags/…`). Copies of branches the
-    /// server no longer has go; tags stay (pruning by the tags refspec would take milestones set
-    /// here and not sent yet, which is why the Mac fetches them apart).
+    /// returns the refs the server has (`refs/heads/…`, `refs/tags/…`) and the commits they name.
+    /// Copies of branches the server no longer has go (`forgetBranches`, left to the caller with
+    /// `prunes` false); tags stay (pruning by the tags refspec would take milestones set here and
+    /// not sent yet, which is why the Mac fetches them apart).
     @discardableResult
-    func fetch(context: RemoteContext) throws -> Set<String> {
+    func fetch(context: RemoteContext, prunes: Bool = true) throws -> [String: String] {
         var remote: OpaquePointer?
         try LibGit2.check(git_remote_lookup(&remote, pointer, Self.remoteName), "fetch")
         defer { git_remote_free(remote) }
@@ -612,21 +651,25 @@ final class GitRepository {
         // What the server said it has, still known after the connection closed.
         var heads: UnsafeMutablePointer<UnsafePointer<git_remote_head>?>?
         var count = 0
-        var there = Set<String>()
+        var there: [String: String] = [:]
         if git_remote_ls(&heads, &count, remote) == 0, let heads {
             for index in 0..<count {
                 guard let head = heads[index] else { continue }
                 let name = String(cString: head.pointee.name)
-                if !name.hasSuffix("^{}") { there.insert(name) }
+                if !name.hasSuffix("^{}") { there[name] = head.pointee.oid.hex }
             }
         }
-        let tracking = "refs/remotes/\(Self.remoteName)/"
-        if there.contains(where: { $0.hasPrefix("refs/heads/") }) {
-            for ref in references(matching: tracking + "*") where ref != tracking + "HEAD" {
-                if !there.contains("refs/heads/" + ref.dropFirst(tracking.count)) { try? deleteReference(ref) }
-            }
-        }
+        if prunes { forgetBranches(notIn: there) }
         return there
+    }
+
+    /// Drops this device's copies of branches the server no longer has.
+    func forgetBranches(notIn there: [String: String]) {
+        guard there.keys.contains(where: { $0.hasPrefix("refs/heads/") }) else { return }
+        let tracking = "refs/remotes/\(Self.remoteName)/"
+        for ref in references(matching: tracking + "*") where ref != tracking + "HEAD" {
+            if there["refs/heads/" + ref.dropFirst(tracking.count)] == nil { try? deleteReference(ref) }
+        }
     }
 
     /// Fetches the branches at `address` into `<namespace>/*`, without making it the server and
@@ -691,6 +734,16 @@ final class GitRepository {
         var name: UnsafePointer<CChar>?
         while git_reference_next_name(&name, iterator) == 0, let name { names.append(String(cString: name)) }
         return names.sorted()
+    }
+
+    /// Where a sync fetches from and sends to: one address, unless the book's settings name
+    /// another for sending.
+    var serverAddresses: [String] {
+        var remote: OpaquePointer?
+        guard git_remote_lookup(&remote, pointer, Self.remoteName) == 0 else { return [] }
+        defer { git_remote_free(remote) }
+        let fetches = git_remote_url(remote).map { String(cString: $0) }, sends = git_remote_pushurl(remote).map { String(cString: $0) }
+        return [fetches, sends == fetches ? nil : sends].compactMap { $0 }
     }
 
     /// The server's address this book came from.

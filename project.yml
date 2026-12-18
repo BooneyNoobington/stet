@@ -239,6 +239,8 @@ targets:
         # What can't be generated (the timestamp services' http addresses, the folder in Files);
         # Xcode joins the two.
         INFOPLIST_FILE: ZadurMobile/Info.plist
+        # libgit2's timeouts, out of Swift's reach otherwise.
+        SWIFT_OBJC_BRIDGING_HEADER: ZadurMobile/Sources/LibGit2Options.h
         # The app speaks German: dates too, and the buttons iOS labels itself.
         DEVELOPMENT_LANGUAGE: de
         INFOPLIST_KEY_CFBundleDisplayName: Zadur

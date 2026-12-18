@@ -130,12 +130,14 @@ extension AppModel {
     /// day's first stamp.
     func versionSaved() {
         noteUnsigned()
+        sendByItself()
         stamp(daily: true)
         Task { await backUpIfDue() }
     }
 
     func milestoneSet() {
         noteUnsigned()
+        sendByItself()
         stamp(daily: false)
     }
 
@@ -171,6 +173,7 @@ extension AppModel {
         stampProblem = run.problems.isEmpty ? nil : run.problems.joined(separator: "\n")
         if run.stamped > 0 {
             stamps = await stampBook.all()
+            sendByItself()
             record(String(format: "Zeitstempel (%d): %.3f s", run.stamped, Date().timeIntervalSince(start)))
         }
     }

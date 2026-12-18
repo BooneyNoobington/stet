@@ -84,6 +84,16 @@ struct UntrustedCertificate: Error, LocalizedError {
     }
 }
 
+/// The server didn't answer, or there's no way to it from where the device is.
+struct ServerUnreachable: Error, LocalizedError {
+    let server: String
+    /// libgit2's words, for the log.
+    let detail: String
+    var errorDescription: String? {
+        "\(server) ist gerade nicht zu erreichen. Ist das Gerät im richtigen Netz, und läuft der Server?"
+    }
+}
+
 /// What an HTTP server says no to after the login.
 enum ServerRefusal: Error, LocalizedError {
     case forbidden(server: String)

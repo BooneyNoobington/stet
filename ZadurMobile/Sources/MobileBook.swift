@@ -1,4 +1,5 @@
 import Foundation
+import os
 import ZadurKit
 
 /// An open `.crea` book on iPad or iPhone: the Mac's `Book`, with libgit2 in place of the git
@@ -221,9 +222,24 @@ final class MobileBook {
 
     private var upstream: String { "refs/remotes/\(GitRepository.remoteName)/\(mainBranch)" }
 
-    /// The refs the server had at the last fetch (`refs/heads/…`, `refs/tags/…`): which
-    /// milestones it still lacks.
-    private var serverRefs: Set<String>?
+    /// The refs the server had at the last fetch, and what was sent since (`refs/heads/…`,
+    /// `refs/tags/…` …) with their commits: which milestones and snapshots it still lacks.
+    private var serverRefs: [String: String]? { server(\.refs) }
+    /// When the server last answered, since the book was opened.
+    var lastContact: Date? { server(\.contact) }
+
+    /// Written on the git queue, read from anywhere.
+    private struct KnownServer {
+        var refs: [String: String]?
+        var contact: Date?
+    }
+    private let knownServer = OSAllocatedUnfairLock(initialState: KnownServer())
+    private func server<T>(_ path: KeyPath<KnownServer, T>) -> T { knownServer.withLockUnchecked { $0[keyPath: path] } }
+
+    /// Remembers what a fetch found on the server.
+    private func met(_ there: [String: String]) {
+        knownServer.withLock { $0 = KnownServer(refs: there, contact: Date()) }
+    }
 
     /// What ZadurKit does with the book's versions, on this book's own repository handle (the
     /// app's git queue keeps the calls apart).
@@ -250,7 +266,7 @@ final class MobileBook {
         }
         result.saved = try await onQueue { try self.saveVersion(author: author, activeMinutes: activeMinutes) }
         lap("Version")
-        serverRefs = try await onQueue { try self.repository.fetch(context: RemoteContext(credentials: credentials)) }
+        met(try await onQueue { try self.repository.fetch(context: RemoteContext(credentials: credentials)) })
         lap("Holen")
         result.integration = try await onQueue { try self.integrate(author: author) }
         let versions = versions(author: author)
@@ -316,7 +332,7 @@ final class MobileBook {
         _ = try saveVersion(author: author)
         try repository.addServer(address)
         do {
-            serverRefs = try repository.fetch(context: RemoteContext(credentials: credentials))
+            met(try repository.fetch(context: RemoteContext(credentials: credentials)))
             let there = repository.references(matching: "refs/remotes/\(GitRepository.remoteName)/*")
             if !there.isEmpty {
                 // Only this book, at most as far as it is here.
@@ -357,32 +373,172 @@ final class MobileBook {
         // Only what `pushSpecs` would say for a server that has nothing yet.
         var specs = repository.references(matching: "refs/heads/*").map { "\($0):\($0)" }
         // The server's own notes come in, and go back together with these, at the next sync.
-        specs += BookVersions.syncedNotes.filter { repository.resolve($0) != nil && serverRefs?.contains($0) != true }.map { "\($0):\($0)" }
+        specs += BookVersions.syncedNotes.filter { repository.resolve($0) != nil && serverRefs?[$0] == nil }.map { "\($0):\($0)" }
         let snapshots = Snapshots.ref(device: device)
         if repository.resolve(snapshots) != nil { specs.append("+\(snapshots):\(snapshots)") }
         _ = try send(specs, credentials: credentials)
     }
 
     private func send(_ specs: [String], credentials: GitCredentials) throws -> Bool {
-        // Milestones (tags) the server didn't have at the last fetch; without one, all of them
-        // (the server keeps what it has).
-        let tags = repository.references(matching: "refs/tags/*").filter { serverRefs?.contains($0) != true }
-        let all = specs + tags.map { "\($0):\($0)" }
-        let news = all.filter { !$0.contains("refs/crea/") }
-        guard !news.isEmpty else {
-            if !all.isEmpty { try repository.push(all, context: RemoteContext(credentials: credentials)) }
-            return false
-        }
+        let all = lacking(specs)
+        guard !all.isEmpty else { return false }
+        let commits = Self.commits(all, in: repository)
         try repository.push(all, context: RemoteContext(credentials: credentials))
-        serverRefs?.formUnion(tags)
-        return true
+        sent(commits)
+        return Self.hasNews(all)
     }
+
+    /// `specs` without snapshots the server already has, and with the milestones (tags) it didn't
+    /// have at the last fetch; without one, all of them (the server keeps what it has).
+    private func lacking(_ specs: [String]) -> [String] {
+        let tags = repository.references(matching: "refs/tags/*").filter { serverRefs?[$0] == nil }
+        return specs.filter { spec in
+            guard spec.hasPrefix("+"), let ref = spec.split(separator: ":").last.map(String.init), let there = serverRefs?[ref] else { return true }
+            return repository.resolve(ref)?.hex != there
+        } + tags.map { "\($0):\($0)" }
+    }
+
+    /// What `specs` send: each ref's commit now (nil: the ref goes from the server). Looked up
+    /// before sending: what's written meanwhile is sent the next time.
+    private static func commits(_ specs: [String], in repository: GitRepository) -> [String: String?] {
+        var commits: [String: String?] = [:]
+        for ref in specs.compactMap({ $0.split(separator: ":").last.map(String.init) }) { commits.updateValue(repository.resolve(ref)?.hex, forKey: ref) }
+        return commits
+    }
+
+    private func sent(_ commits: [String: String?]) {
+        knownServer.withLock { known in
+            for (ref, commit) in commits { known.refs?[ref] = commit }
+        }
+    }
+
+    /// Whether more than snapshots is sent.
+    private static func hasNews(_ specs: [String]) -> Bool { specs.contains { !$0.contains("refs/crea/") } }
 
     @discardableResult
     static func measure<T>(_ label: String, _ timings: inout [(String, TimeInterval)], _ body: () throws -> T) rethrows -> T {
         let start = Date()
         defer { timings.append((label, Date().timeIntervalSince(start))) }
         return try body()
+    }
+}
+
+// MARK: - Syncing by itself
+
+/// The steps of a sync that goes on beside the writing (`QuietSync`). The server is talked to on
+/// a queue and a repository handle of their own: while it doesn't answer, versions are saved and
+/// scenes read as ever. That's safe, as with two git programs at once: a fetch only adds objects
+/// and moves the server's refs, which nothing else here does meanwhile (`QuietSync.alone`).
+extension MobileBook {
+    private static let network = DispatchQueue(label: "zadur.server", qos: .userInitiated)
+
+    private func beside<T>(_ work: @escaping (GitRepository) throws -> T) async throws -> T {
+        let url = url
+        return try await withCheckedThrowingContinuation { continuation in
+            Self.network.async { continuation.resume(with: Result { try work(try GitRepository.open(url)) }) }
+        }
+    }
+
+    /// Every address a sync talks to.
+    var serverAddresses: [String] { repository.serverAddresses }
+
+    /// Fetches what the server has. The book stays as it is.
+    func look(author: Author? = nil, context: RemoteContext) async throws {
+        let there = try await beside { try $0.fetch(context: context, prunes: false) }
+        try await onQueue {
+            self.repository.forgetBranches(notIn: there)
+            self.met(there)
+        }
+        try await versions(author: author).mergeNotes(remote: GitRepository.remoteName, fallbackName: fallbackAuthor.name)
+    }
+
+    /// Sends what's new here (as `push`). False if there was nothing but snapshots to send.
+    func sendBeside(context: RemoteContext, device: String = DeviceID.current) async throws -> Bool {
+        let specs = try await unsent(device: device)
+        guard !specs.isEmpty else { return false }
+        let commits = try await beside { repository in
+            let commits = Self.commits(specs, in: repository)
+            try repository.push(specs, context: context)
+            return commits
+        }
+        try await onQueue { self.sent(commits) }
+        return Self.hasNews(specs)
+    }
+
+    private func unsent(device: String) async throws -> [String] {
+        let specs = await versions().pushSpecs(remote: GitRepository.remoteName, device: device, notes: BookVersions.syncedNotes)
+        return try await onQueue { self.lacking(specs) }
+    }
+
+    /// Whether the server was seen since the book was opened, and has everything.
+    func isAllSent(device: String = DeviceID.current) async -> Bool {
+        guard lastContact != nil else { return false }
+        return (try? await unsent(device: device))?.isEmpty == true
+    }
+
+    /// How the book stands to the server, as of the last look.
+    struct Standing: Equatable {
+        /// The main version or an experiment has new versions on the server.
+        var serverHasNew = false
+        /// The main version has new versions both here and on the server.
+        var needsMerge = false
+        /// An experiment has: it isn't synced for now.
+        var warning: String?
+    }
+
+    func standing() async -> Standing {
+        let versions = versions(), main = await versions.mainBranch()
+        var standing = Standing()
+        for (branch, relation) in await branches(versions) {
+            switch relation {
+            case .behind: standing.serverHasNew = true
+            case .diverged where branch == main: standing.needsMerge = true
+            case .diverged: standing.warning = await versions.wentOnApart(branch)
+            case .same, .ahead: break
+            }
+        }
+        return standing
+    }
+
+    private func branches(_ versions: BookVersions) async -> [(branch: String, relation: BookVersions.Relation)] {
+        let names = (try? await onQueue { self.repository.references(matching: "refs/heads/*") }) ?? []
+        var found: [(String, BookVersions.Relation)] = []
+        for name in names {
+            let branch = String(name.dropFirst("refs/heads/".count))
+            found.append((branch, await versions.relation(name, "refs/remotes/\(GitRepository.remoteName)/\(branch)")))
+        }
+        return found
+    }
+
+    /// Whether the open version is simply behind the server's: bringing it in changes the scenes' files.
+    func isOpenVersionBehind() async -> Bool {
+        let versions = versions(), open = await versions.currentBranch()
+        guard case .behind = await versions.relation("refs/heads/\(open)", "refs/remotes/\(GitRepository.remoteName)/\(open)") else { return false }
+        return true
+    }
+
+    /// What came in from the server.
+    struct Arrival: Equatable {
+        /// Versions of the main version.
+        var versions = 0
+        var experiments: [String] = []
+    }
+
+    /// Brings in what's simply ahead on the server: the main version and experiments move
+    /// forward, new experiments come along. Nothing is saved or merged (`sync` does that, when
+    /// the writer asks), so the files must be as last saved if the open version is behind.
+    func bringIn(author: Author? = nil) async throws -> Arrival {
+        let versions = versions(author: author)
+        var arrival = Arrival()
+        let main = await versions.mainBranch()
+        if case .behind = await versions.relation("refs/heads/\(main)", "refs/remotes/\(GitRepository.remoteName)/\(main)") {
+            let integration = try await onQueue { try self.integrate(author: author) }
+            if case .fastForwarded(let count) = integration { arrival.versions = count }
+        }
+        let synced = try await versions.integrateExperiments(remote: GitRepository.remoteName, current: await versions.currentBranch()) {}
+        if synced.movedCurrent { try reload() }
+        arrival.experiments = synced.updated
+        return arrival
     }
 }
 
@@ -404,7 +560,7 @@ extension MobileBook {
 
     /// Fetches the notes of a book that was just loaded (a clone brings only branches and tags).
     func fetchNotes(credentials: GitCredentials) async throws {
-        serverRefs = try await onQueue { try self.repository.fetch(context: RemoteContext(credentials: credentials)) }
+        met(try await onQueue { try self.repository.fetch(context: RemoteContext(credentials: credentials)) })
         try await versions().mergeNotes(remote: GitRepository.remoteName, fallbackName: fallbackAuthor.name)
     }
 }

@@ -123,9 +123,11 @@ extension AppModel {
         let source = book.url, selected = selectedSceneID
         await perform("Sichern unter") {
             let destination = Self.freeLocation(for: Self.folderName(for: name) + ".crea", in: Self.booksFolder)
-            let copy = try await timed("Kopie") {
-                try MobileBook.copy(source, to: destination, keepServer: keepServer)
-                return try MobileBook(url: destination)
+            let copy = try await quiet.alone(cancelling: true) {
+                try await timed("Kopie") {
+                    try MobileBook.copy(source, to: destination, keepServer: keepServer)
+                    return try MobileBook(url: destination)
+                }
             }
             await closeBook()
             try await show(copy)
@@ -156,10 +158,13 @@ extension AppModel {
         defer { time.end() }
         let settings = backupSettings, url = book.url, title = book.title
         do {
-            // On the git queue: nothing changes the history meanwhile. Writing goes on.
-            _ = try await timed("Backup") {
-                let access = try settings.folder.open()
-                return try withExtendedLifetime(access) { try BookBackup.make(of: url, title: title, in: access.url, keep: settings.keep) }
+            // On the git queue and beside no sync: nothing changes the history meanwhile.
+            // Writing goes on.
+            _ = try await quiet.alone(cancelling: false) {
+                try await timed("Backup") {
+                    let access = try settings.folder.open()
+                    return try withExtendedLifetime(access) { try BookBackup.make(of: url, title: title, in: access.url, keep: settings.keep) }
+                }
             }
             backupProblem = nil
         } catch {

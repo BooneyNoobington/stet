@@ -255,7 +255,7 @@ struct ProofSheet: View {
                     .disabled(!model.proofs.timestampsOn || model.isStamping || model.busy)
                     NavigationLink("Signatur & Zeitstempel einrichten") { ProofSettingsView() }
                 } footer: {
-                    Text(model.hasServer ? "Neue Zeitstempel reisen mit dem nächsten Abgleichen zu deinen anderen Geräten." : "")
+                    Text(model.hasServer && !model.syncsByItself ? "Neue Zeitstempel reisen mit dem nächsten Abgleichen zu deinen anderen Geräten." : "")
                 }
                 if let last = model.versions.first {
                     Section("Letzte Version") {

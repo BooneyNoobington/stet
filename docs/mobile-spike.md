@@ -32,6 +32,8 @@
 
 **Update (2026-12-18, evening):** the feedback inbox, with comments from a returned Word file, see [Feedback](#feedback).
 
+**Update (2026-12-18, late):** syncing by itself, when a book opens and closes, after saving, and when the app is left, see [Syncing by itself](#syncing-by-itself).
+
 This is a spike, not a product: no export yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
 
 ## Run it
@@ -100,7 +102,7 @@ Good to know:
 
 - **Both sides changed the same passage:** *Abgleichen* asks, passage by passage, what should stay (see [Merging](#merging)). *Später* puts it off; until it's decided, the phone's new versions stay on the phone.
 - **Deleting a book** (swipe left in the list) says first what isn't on the server yet, or, for a book without a server, that its whole history goes with it.
-- Text is written to disk when you leave the app; a running sync gets a little more time.
+- Text is written to disk when you leave the app, and what's new goes to the server; iOS gives it a little time for that.
 
 ## The library: books on a shelf
 
@@ -129,6 +131,25 @@ Since 2026-12-17 this is the only way to a server besides `http://` and `git://`
 - **A new address for the server:** touch and hold *Abgleichen* › *Serveradresse ändern …*, and a book that came over SSH gets the sheet at its next *Abgleichen*, with the same address over `https://` suggested. The app first fetches from the new address into `refs/zadur/peek/*`, keeps the address only if the book's history meets what's there (`MobileBook.changeServer`), deletes the look either way, and then syncs. Tried in the simulator with a book whose address was set to `ssh://` and the HTTP test server.
 - **iOS's Passwords app** isn't offered the token: the field is marked as a one-time code, the usual way to keep iOS from asking to save a password that the app keeps itself.
 - Tried in the simulator against the HTTPS test server: untrusted certificate, no login, wrong token (refused after one try), right token (loaded, kept); sync with the kept login (fetch and push); a token changed on the server (login sheet, new token, sent); a new book connected to an empty repository over HTTPS with the kept login. Not tried against a real Gitea or on a device.
+
+## Syncing by itself
+
+Since 2026-12-18 the device syncs without being asked, by the Mac's rules (DESIGN.md §13; `QuietSync.swift`):
+
+- **When a book opens**, and when you come back to the app (or the network does, after the server couldn't be reached): fetch, bring in what the server has, send what's new here. Not again within a minute.
+- **After a version is saved**, and after a milestone, an experiment started, shelved or brought back, or a timestamp: send, and only look whether the server has something new.
+- **When the book is closed or the app is left:** send, including the snapshot of what isn't in a version yet. `beginBackgroundTask` asks iOS for the time; when that runs out, the sync is ended and done the next time.
+- **If there's nothing to send**, the server isn't asked. That includes the snapshot: the server lists its refs with their commits.
+
+**Nothing happens that the writer would have to know about.** No version is saved and nothing is merged by itself. New versions come in only if the main version (or the open experiment) is simply behind, everything written is in a version, and no sheet is open. Otherwise they wait, and a line below the contents says what there is to do: *Neues vom Server holen*, *Mit dem Server zusammenführen*, *Beim Server anmelden*, *Nicht alles abgeglichen*. A tap on it is *Abgleichen*, whose symbol changes too (on iPhone the line isn't in view while writing). Beside the word count stands "abgeglichen um 14:02" or "Server nicht erreichbar"; touching and holding *Abgleichen* shows the reason. No sync by itself opens a login, a question or a message, except to say how many versions came in.
+
+**It never holds up the writing.** The server is talked to on a queue and a repository handle of their own (`MobileBook.look`, `sendBeside`), so a version can be saved while a server doesn't answer. libgit2 waited 75 seconds for a server that isn't there, and without end for one that stops answering. Now it's 10 and 60 seconds, for *Abgleichen* too (`LibGit2.setTimeouts`; Swift can't call libgit2's option function, hence the small bridging header). Only bringing in locks the files, for a moment: the cursor leaves the text, the editor is asked once more for what was typed, and only then the files change. What the writer starts in that moment waits for it. *Abgleichen*, a new server address and copying the book end a sync that's going on by itself first; a backup waits for it.
+
+**Only servers this device knows.** A book from someone else (a restored backup, say) may name a server of theirs, and syncing by itself would send the text there. So the device keeps the Mac's list of servers the writer has set up or agreed to (`ServerTrust`, now in ZadurKit). Loading from a server or connecting to one puts it on the list. For any other, the line says *Server bestätigen*, and the first *Abgleichen* asks, showing the address. Books that were on the device before this came count as known.
+
+*Einstellungen › Server › Von selbst abgleichen* turns it off.
+
+`QuietSyncTests` covers what comes in and what waits, sending after saving and on closing, experiments and milestones, unknown servers, a server that isn't there and one that never answers, and the writer saving, closing and switching versions while something comes in.
 
 ## Snapshots and a scene's history
 
@@ -251,7 +272,7 @@ The device writes in the Mac's editor (`editor/`, CodeMirror 6) in a `WKWebView`
 - **One editor per app**, made when a book opens (the page takes about a second to start), and moved from scene to scene, as on the Mac (`WebEditor.swift`).
 - **Writing to disk:** 0.6 s after typing stops, and before a version, a sync, a new server, another scene, the library or leaving the app. Only the scene's text is written; its title (front matter) is read from the file each time, so a rename in between isn't undone. A scene deleted in the meantime isn't written back.
 - **Reloading:** after a version is saved or the book is renamed, the scene stays as it is, with the cursor where it was. After a sync that brought a new version of the open scene, the editor shows the new text.
-- **Locked only while git may change the files** (syncing, merging, loading), so the keyboard stays up when a version is saved. The rest of the window (contents, buttons) waits during any git work as before.
+- **Locked only while git may change the files** (*Abgleichen*, merging, loading, and the moment in which a sync by itself brings something in), so the keyboard stays up when a version is saved. The rest of the window (contents, buttons) waits during any git work as before.
 - **Above the keyboard** a format bar: *Kursiv*, *Fett*, *Zitat*, *Kommentar* (the Mac's buttons and symbols), and one to put the keyboard away. WebKit's own bar for web forms (arrows between fields, a tick) is removed: on iPhone by giving its content view a subclass without it, as apps commonly do; on iPad, by clearing the arrows from the keyboard's shortcut bar.
 - **Width:** where the comments' margin would squeeze the text (under 780 points: an iPhone, or an iPad upright with the contents beside the text), the margin is hidden (`zadur-narrow` in `editor.css`, set only by the app). Comments keep their numbered markers, and a comment shows in the text when the cursor is next to it. Under 500 points the text is 18 px instead of 19.
 - **Text size:** those 18 and 19 px are for iOS's standard text size. The editor follows the size set in iOS (*Anzeige & Helligkeit › Textgröße*, and the larger accessibility sizes), scaled as iOS scales body text (`UIFontMetrics`), and changes along while a scene is open. On top of that, the writer's own factor, 80–200 %: in the library's *Einstellungen* under *Textgröße im Buch* (a slider with a sample line) and while writing in the scene title's menu (*Kleiner*, *Größer*, in steps of 10 %). Never below 12 or above 56 px.
@@ -301,6 +322,8 @@ Two things about iOS met on the way:
 | `ZadurMobile/Sources/AppModel+Book.swift`, `BookDetailsViews.swift` | The book's details, licence and book pages; changing the quotation marks |
 | `ZadurMobile/Sources/AppModel+Backup.swift`, `BackupViews.swift` | *Sichern unter …* and backups: the folder and its permission, making, listing and restoring |
 | `ZadurMobile/Sources/DetailsViews.swift` | A scene's and a chapter's details (title, status, summary, facts), read and written by `MobileBook.details` / `applyDetails` |
+| `ZadurMobile/Sources/QuietSync.swift` | Syncing by itself: when, what comes in, what waits for the writer, and how it shows |
+| `ZadurMobile/Sources/LibGit2Options.h` | The app's bridging header: libgit2's timeouts, which Swift can't set |
 | `ZadurMobile/Sources/ServerLogin.swift` | Logins for HTTPS servers in the keychain, one per server; the server's refusals as plain messages |
 | `ZadurMobile/Sources/LibraryViews.swift` | The library: the books as covers on shelves (a drawn title page where a book has none), the cover menu, the settings sheet |
 | `Zadur/Sources/Bookshelf.swift` | Shared with the Mac's start screen: the shelf, a book's cover or drawn title page, the cover pictures read for their place |
@@ -408,7 +431,7 @@ The git engine is behind a small interface since 2026-12-17 (`GitEngine`, DESIGN
 - **Who wrote a version** (solved 2026-12-11). iOS has no git config, so the app has its own name and e-mail, asked for when a book is first open and suggested from the book's last version. Without them, versions fall back to the book's first author with `zadur@localhost`, as on a Mac without git config.
 - **What the spike leaves out.** Export (see licences). Experiments and milestones came on 2026-12-17; signing and timestamps, find, the book's details, copies, backups and the feedback inbox on 2026-12-18.
 - **HTTPS.** Works in the simulator (see [Name and token (HTTPS)](#name-and-token-https)). libgit2 uses Apple's SecureTransport here, which Apple deprecated long ago but still ships. libgit2 2.0 is in RC; check whether it keeps SecureTransport. Otherwise use mbedTLS with a CA bundle, or a custom libgit2 transport on `URLSession`.
-- **iOS life cycle.** The app asks iOS for a little more time when it's left during a sync (not tried on a device), and sync could run when the book opens or closes.
+- **iOS life cycle** (built 2026-12-18): see [Syncing by itself](#syncing-by-itself). Not tried on a device yet: whether the time iOS gives is enough over mobile data.
 - **Editor** (solved 2026-12-12): the Mac's editor, see [The editor](#the-editor).
 - **On a device.** Runs on the user's iPhone since 2026-12-11 (`scripts/run-on-iphone.sh`); loading over an SSH port other than 22 led to host keys per host and port. Still to do: longer real use, over Wi-Fi and mobile data, with real network numbers.
 

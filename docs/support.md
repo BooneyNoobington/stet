@@ -27,6 +27,9 @@ In der App „Dateien“ unter „Auf meinem iPhone › Zadur“, auf dem iPad u
 **Wie verbinde ich einen Server?**
 Lege auf dem Server ein leeres Repository an, ohne README. Bei Gitea geht das über „Neues Repository“. Tippe dann in Zadur bei deinem Buch auf „Mit Server verbinden“ und gib die Adresse des Repositorys ein, die mit `https://` beginnt. Du meldest dich mit deinem Benutzernamen und einem Zugangs-Token an. Das Token legst du in Gitea unter Einstellungen › Anwendungen an.
 
+**Wann gleicht Zadur mit dem Server ab?**
+Von selbst, wenn du ein Buch öffnest oder schließt, nach dem Sichern und wenn du die App verlässt. Neben der Wörterzahl steht, wann das zuletzt geklappt hat. Muss etwas von dir kommen, steht es darüber, zum Beispiel „Neues vom Server holen“: Dann hast du hier Text, der noch in keiner Version steht, und Zadur wartet auf dich. Ist der Server nicht erreichbar, schreibst du einfach weiter, Zadur versucht es später noch einmal. In den Einstellungen kannst du „Von selbst abgleichen“ ausschalten.
+
 **Der Text ist mir zu klein.**
 Zadur richtet sich nach der Textgröße deines Geräts (Einstellungen › Anzeige & Helligkeit › Textgröße). Größer oder kleiner stellst du ihn in Zadur unter „Textgröße im Buch“ ein, beim Schreiben auch über den Titel der Szene.
 
