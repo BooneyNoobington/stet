@@ -222,6 +222,10 @@ private final class TLSServer: @unchecked Sendable {
     func restart(with certificate: TestCertificate) async throws {
         stop()
         lock.withLock { heads = [] }
+        // The listener before this one gives its port back in its own time.
+        for _ in 0..<50 {
+            do { return try await start(certificate) } catch NWError.posix(.EADDRINUSE) { try await Task.sleep(for: .milliseconds(100)) }
+        }
         try await start(certificate)
     }
 

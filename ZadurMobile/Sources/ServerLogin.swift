@@ -75,29 +75,6 @@ enum ServerLogins {
     }
 }
 
-/// The server's TLS certificate isn't one this device trusts (made out by the server itself or
-/// by an authority of its own, expired, for another name), and the writer hasn't agreed to it.
-struct UntrustedCertificate: Error, LocalizedError, Identifiable, Equatable {
-    /// The server used to show another certificate: the one the writer agreed to, or (nil) one
-    /// this device trusted by itself.
-    struct Change: Equatable { let before: ServerCertificate? }
-
-    /// As `ServerLogins.Server.name` says it.
-    let server: String
-    /// Without the port, as the certificate would name it.
-    let host: String
-    let certificate: ServerCertificate
-    /// nil: the first time this device meets the server.
-    let change: Change?
-    var id: String { server + certificate.fingerprint }
-
-    var errorDescription: String? {
-        change == nil
-            ? "Dieses Gerät kennt das Zertifikat von \(server) noch nicht."
-            : "\(server) weist sich mit einem anderen Zertifikat aus als bisher."
-    }
-}
-
 /// The server didn't answer, or there's no way to it from where the device is.
 struct ServerUnreachable: Error, LocalizedError {
     let server: String

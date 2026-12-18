@@ -37,6 +37,8 @@ final class AppModel: ObservableObject {
     @Published var showProblemReport = false
     @Published var importReport: Importer.Report?
     @Published var showCloneSheet = false
+    /// A book waits to be fetched until the writer has looked at its server's certificate.
+    @Published var fetchQuestion: FetchQuestion?
     @Published var wikiSelection: String?
     /// The kind of wiki entry being named in the dialog of the wiki's ＋ menu.
     @Published var newWikiKind: WikiKind?
@@ -222,16 +224,36 @@ final class AppModel: ObservableObject {
         panel.message = "Wohin soll das Buch? Am besten in einen Ordner, den kein Sync-Dienst verwaltet."
         panel.prompt = "Holen"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        Task {
-            busyMessage = "Buch wird vom Server geholt …"
-            defer { busyMessage = nil }
-            do {
-                let book = try await Book.clone(from: url, to: destination, key: key, login: login)
-                await open(book.url)
-            } catch {
-                errorMessage = error.localizedDescription
+        Task { await fetchBook(from: url, to: destination, key: key, login: login) }
+    }
+
+    /// The server's certificate needs the writer's word before the book can be fetched.
+    struct FetchQuestion: Identifiable {
+        let untrusted: UntrustedCertificate
+        let fetch: () async -> Void
+        var id: String { untrusted.id }
+    }
+
+    func fetchBook(from url: String, to destination: URL, key: SSHKey?, login: ServerLogin?) async {
+        busyMessage = "Buch wird vom Server geholt …"
+        defer { busyMessage = nil }
+        do {
+            let book = try await Book.clone(from: url, to: destination, key: key, login: login)
+            await open(book.url)
+        } catch SyncError.untrustedCertificate(let untrusted) {
+            fetchQuestion = FetchQuestion(untrusted: untrusted) { [weak self] in
+                await self?.fetchBook(from: url, to: destination, key: key, login: login)
             }
+        } catch {
+            errorMessage = error.localizedDescription
         }
+    }
+
+    /// The writer trusts the certificate: fetch the book after all.
+    func trustAndFetch(_ question: FetchQuestion) async {
+        ServerCertificates.agree(to: question.untrusted.certificate, for: question.untrusted.server)
+        fetchQuestion = nil
+        await question.fetch()
     }
 
     // MARK: Saving a book in another place

@@ -9,6 +9,7 @@ extension BookSession {
         case conflicts
         case milestone
         case server
+        case certificate(UntrustedCertificate)
         case export
         case backup
 
@@ -19,6 +20,7 @@ extension BookSession {
             case .conflicts: "conflicts"
             case .milestone: "milestone"
             case .server: "server"
+            case .certificate(let untrusted): "certificate-\(untrusted.id)"
             case .export: "export"
             case .backup: "backup"
             }

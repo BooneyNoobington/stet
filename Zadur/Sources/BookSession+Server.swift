@@ -14,6 +14,8 @@ extension BookSession {
         case offline(String)
         /// The book names a server nobody has set up or agreed to on this Mac.
         case untrusted(String)
+        /// The server's certificate isn't one this Mac or the writer trusts.
+        case untrustedCertificate(UntrustedCertificate)
         case warning(String)
     }
 
@@ -30,6 +32,13 @@ extension BookSession {
     func trustServer() async {
         await book.trustServer()
         syncState = .off
+        await syncNow()
+    }
+
+    /// The writer trusts the server's certificate: kept for that server, and on with the sync.
+    func trustCertificate(_ untrusted: UntrustedCertificate) async {
+        ServerCertificates.agree(to: untrusted.certificate, for: untrusted.server)
+        sheet = nil
         await syncNow()
     }
 
@@ -111,6 +120,9 @@ extension BookSession {
             }
         } catch SyncError.untrustedServer(let address) {
             syncState = .untrusted(address)
+        } catch SyncError.untrustedCertificate(let untrusted) {
+            // Nothing pops up while someone is writing: a banner says so.
+            syncState = .untrustedCertificate(untrusted)
         } catch let error as SyncError {
             syncState = .offline(error.localizedDescription)
         } catch {
@@ -180,6 +192,7 @@ extension BookSession {
         case .needsMerge: "Server: zusammenführen nötig"
         case .offline: "Server: nicht erreichbar"
         case .untrusted: "Server: noch nicht bestätigt"
+        case .untrustedCertificate: "Server: Zertifikat prüfen"
         case .warning: "Server: mit Hinweis abgeglichen"
         }
     }
@@ -187,6 +200,7 @@ extension BookSession {
     var syncStatusDetail: String? {
         switch syncState {
         case .offline(let message), .warning(let message): message
+        case .untrustedCertificate(let untrusted): untrusted.localizedDescription
         default: serverURL
         }
     }

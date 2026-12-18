@@ -13,6 +13,8 @@ import WebKit
 ///                                       full screen; optional snapshots of Zadur's own windows
 ///   Zadur --selftest-typing [<folder>]   types into the inspector's and the wiki's fields like a
 ///                                       person and checks that nothing moves and focus stays
+///   Zadur --selftest-certificates <url>  a private server's certificate: asked about, agreed to,
+///                                       taken back (needs a local test server, see the file)
 ///   Zadur --selftest-book <folder>       imports <folder> into a temporary book and drives the whole
 ///                                       flow: scenes, edit, version, note, snapshot, history, restore,
 ///                                       structure, health. The temporary book is deleted afterwards;
@@ -21,10 +23,15 @@ enum SelfTest {
     /// True while a self-test runs; its temporary books stay out of "recently opened".
     private(set) static var isRunning = false
 
+    private static let exampleCertificates = [
+        "MIIBYjCCAQmgAwIBAgIJAPgUq/0O043iMAoGCCqGSM49BAMCMB0xGzAZBgNVBAMMEm5hcy5iZWlzcGllbC5sb2NhbDAeFw0yNjEyMTgyMDUwNDZaFw0zNjEyMTUyMDUwNDZaMB0xGzAZBgNVBAMMEm5hcy5iZWlzcGllbC5sb2NhbDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABEdnQbwoAy5u/tqCDPfY07EpNEBzVPNgOuG4iIn81RV/akGb0Zm4YcVg2qSVVJmDLJ0OpxUgc7zxp2vHbbw2BWyjMjAwMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0RBBYwFIISbmFzLmJlaXNwaWVsLmxvY2FsMAoGCCqGSM49BAMCA0cAMEQCIBJxdZ4WBTqXaRtYowql56QxsxDs1pcRB8WzxyBrFZ8yAiADb3w34pvoboCacRPPA+J68OOcaARBAXu4j83lzzxKiQ==",
+        "MIIBYzCCAQmgAwIBAgIJAJj6uAoqojNkMAoGCCqGSM49BAMCMB0xGzAZBgNVBAMMEm5hcy5iZWlzcGllbC5sb2NhbDAeFw0yNjEyMTgyMDUwNDZaFw0zNjEyMTUyMDUwNDZaMB0xGzAZBgNVBAMMEm5hcy5iZWlzcGllbC5sb2NhbDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJ72INlz4ddEuN7ap1O9szrOows+mw4DT+6E8tH5vZJ0gVSmscH1WgDn/HIpK0E2sxNgWHaVtM4o/N41dj2uz2WjMjAwMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0RBBYwFIISbmFzLmJlaXNwaWVsLmxvY2FsMAoGCCqGSM49BAMCA0gAMEUCIHSZiu73nvL0U3vsScSA6T3qx9ri5Y0btdbmEHRcikOoAiEA8RtiVxYu75lQZtpCytQPCa8b+pr0V3UddQvQFm3qZOs=",
+    ]
+
     static func startIfRequested() {
         let args = CommandLine.arguments
         isRunning = args.contains("--selftest") || args.contains("--selftest-book") || args.contains("--selftest-window")
-            || args.contains("--selftest-typing")
+            || args.contains("--selftest-typing") || args.contains("--selftest-certificates")
         if isRunning {
             // Never the user's keychain for server passwords in a self-test.
             ServerLogins.store = MemoryLoginStore()
@@ -36,7 +43,10 @@ enum SelfTest {
                 }))
             }
         }
-        if !isRunning { ServerTrust.store = DefaultsServerTrust() }
+        if !isRunning {
+            ServerTrust.store = DefaultsServerTrust()
+            ServerCertificates.store = DefaultsServerCertificates()
+        }
         RepositoryGuard.onRemoved = { _, names in
             Task { @MainActor in AppModel.shared.session?.removedSettings += names }
         }
@@ -58,6 +68,9 @@ enum SelfTest {
                 print(error.localizedDescription)
                 exit(1)
             }
+        } else if let flag = args.firstIndex(of: "--selftest-certificates"), args.indices.contains(flag + 1) {
+            armWatchdog()
+            Task { @MainActor in await runCertificates(address: args[flag + 1]) }
         } else if let flag = args.firstIndex(of: "--selftest-window") {
             armWatchdog(seconds: 90)
             let next = args.indices.contains(flag + 1) ? args[flag + 1] : nil
@@ -519,6 +532,31 @@ enum SelfTest {
                 extra.center()
                 extra.makeKeyAndOrderFront(nil)
                 standalone = extra
+            case "certificate", "certificate-changed", "certificates":
+                // Two certificates made for this picture; there is no such server.
+                let name = "nas.beispiel.local"
+                let made = Self.exampleCertificates.compactMap { Data(base64Encoded: $0).flatMap(ServerCertificate.init(der:)) }
+                guard made.count == 2 else { finish(report, failures: ["exampleCertificates"]) }
+                if CommandLine.arguments[flag + 1] == "certificates" {
+                    ServerCertificates.store = MemoryServerCertificates()
+                    ServerCertificates.agree(to: made[0], for: name)
+                    let list = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                    list.title = "Zadur-Selbsttest"
+                    list.isReleasedWhenClosed = false
+                    list.contentView = NSHostingView(rootView: CertificateList().formStyle(.grouped).frame(width: 600, height: 360))
+                    list.center()
+                    list.makeKeyAndOrderFront(nil)
+                    standalone = list
+                } else {
+                    let changed = CommandLine.arguments[flag + 1] == "certificate-changed"
+                    let untrusted = UntrustedCertificate(server: name, host: name, certificate: made[changed ? 1 : 0],
+                                                         change: changed ? .init(before: made[0]) : nil)
+                    session.syncState = .untrustedCertificate(untrusted)
+                    session.serverURL = "https://\(name)/buecher/roman.git"
+                    try? await Task.sleep(for: .seconds(1))
+                    await snapshot("certificate-banner")
+                    session.sheet = .certificate(untrusted)
+                }
             case "server-key":
                 _ = await session.createKey()
                 session.sheet = .server

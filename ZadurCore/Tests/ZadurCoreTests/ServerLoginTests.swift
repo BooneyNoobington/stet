@@ -10,7 +10,7 @@ import XCTest
 final class ServerLoginTests: TempDirTestCase {
     private var savedStore: LoginStore!
     private var savedSSH: String!
-    private var server: Process?
+    private var server: GitHTTPServer?
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -20,7 +20,7 @@ final class ServerLoginTests: TempDirTestCase {
     }
 
     override func tearDownWithError() throws {
-        server?.terminate()
+        server?.stop()
         ServerLogins.store = savedStore
         Book.sshProgram = savedSSH
         try super.tearDownWithError()
@@ -100,78 +100,10 @@ final class ServerLoginTests: TempDirTestCase {
 
     // MARK: HTTP with a password (like Gitea)
 
-    /// A git server over HTTP that wants "autorin" / "Lichtung-42" (Basic auth), on 127.0.0.1.
     private func startHTTPServer() throws -> String {
-        let root = temp.appendingPathComponent("http")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let script = temp.appendingPathComponent("server.py")
-        try Data(#"""
-        import base64, http.server, os, subprocess, sys
-        root, user, password = sys.argv[1], sys.argv[2], sys.argv[3]
-        expected = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def git(self):
-                if self.headers.get("Authorization") != expected:
-                    self.send_response(401)
-                    self.send_header("WWW-Authenticate", 'Basic realm="Zadur test"')
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return
-                path, _, query = self.path.partition("?")
-                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                env = dict(os.environ, GIT_PROJECT_ROOT=root, GIT_HTTP_EXPORT_ALL="1", REMOTE_USER=user,
-                           REQUEST_METHOD=self.command, PATH_INFO=path, QUERY_STRING=query,
-                           CONTENT_TYPE=self.headers.get("Content-Type", ""), CONTENT_LENGTH=str(len(body)))
-                if self.headers.get("Content-Encoding"):
-                    env["HTTP_CONTENT_ENCODING"] = self.headers.get("Content-Encoding")
-                out = subprocess.run(["git", "http-backend"], input=body, env=env, capture_output=True).stdout
-                head, _, rest = out.partition(b"\r\n\r\n")
-                if not rest:
-                    head, _, rest = out.partition(b"\n\n")
-                status, headers = 200, []
-                for line in head.decode().splitlines():
-                    key, _, value = line.partition(":")
-                    if key.lower() == "status":
-                        status = int(value.split()[0])
-                    elif key:
-                        headers.append((key, value.strip()))
-                self.send_response(status)
-                for key, value in headers:
-                    self.send_header(key, value)
-                self.send_header("Content-Length", str(len(rest)))
-                self.end_headers()
-                self.wfile.write(rest)
-
-            do_GET = git
-            do_POST = git
-
-            def log_message(self, *args):
-                pass
-
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        print(server.server_address[1], flush=True)
-        server.serve_forever()
-        """#.utf8).write(to: script)
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = ["-I", script.path, root.path, "autorin", "Lichtung-42"]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        server = process
-        var line = Data()
-        while !line.contains(0x0a) {
-            let chunk = output.fileHandleForReading.availableData
-            guard !chunk.isEmpty else { break }
-            line.append(chunk)
-        }
-        let port = String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        XCTAssertFalse(port.isEmpty, "the test server didn't start")
-        _ = try Tools.run(URL(fileURLWithPath: "/usr/bin/git"), ["init", "--quiet", "--bare", "--initial-branch=main", root.appendingPathComponent("buch.git").path])
-        return "http://127.0.0.1:\(port)/buch.git"
+        let server = try GitHTTPServer(in: temp)
+        self.server = server
+        return server.address
     }
 
     func testHTTPWithPassword() async throws {

@@ -19,32 +19,8 @@ final class ServerCertificateTests: TempDirTestCase {
         try super.tearDownWithError()
     }
 
-    @discardableResult
-    private func openssl(_ arguments: [String]) throws -> String {
-        let result = try Tools.run(Tools.openssl, arguments, in: temp)
-        XCTAssertEqual(result.status, 0, result.errors)
-        return result.text
-    }
-
-    /// A self-signed certificate `<name>.pem`, with the key `<key>.key` (made if it isn't there).
-    private func make(_ name: String, key: String? = nil, subject: String = "/CN=nas.local", names: String? = "DNS:nas.local,DNS:*.heim.example,IP:192.168.1.5,IP:fd00::5", days: Int = 365) throws -> ServerCertificate {
-        let key = (key ?? name) + ".key"
-        if !FileManager.default.fileExists(atPath: temp.appendingPathComponent(key).path) {
-            try openssl(["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key])
-        }
-        let config = "[req]\ndistinguished_name = dn\n[dn]\n[own]\nbasicConstraints = critical,CA:true\n" + (names.map { "subjectAltName = \($0)\n" } ?? "")
-        try Data(config.utf8).write(to: temp.appendingPathComponent("\(name).cnf"))
-        try openssl(["req", "-x509", "-new", "-utf8", "-key", key, "-sha256", "-days", "\(days)", "-subj", subject, "-config", "\(name).cnf", "-extensions", "own", "-out", "\(name).pem"])
-        return try read(name)
-    }
-
-    private func read(_ name: String) throws -> ServerCertificate {
-        try openssl(["x509", "-in", "\(name).pem", "-outform", "DER", "-out", "\(name).der"])
-        return try XCTUnwrap(ServerCertificate(der: Data(contentsOf: temp.appendingPathComponent("\(name).der"))))
-    }
-
     func testItReadsWhatOpenSSLReads() throws {
-        let certificate = try make("server", subject: "/O=Lenes Haus/CN=Bücher-Server")
+        let certificate = try makeCertificate("server", subject: "/O=Lenes Haus/CN=Bücher-Server")
         XCTAssertEqual(certificate.subject, "Bücher-Server")
         XCTAssertEqual(certificate.issuer, "Bücher-Server")
         XCTAssertTrue(certificate.isSelfIssued)
@@ -58,25 +34,32 @@ final class ServerCertificateTests: TempDirTestCase {
         let end = try openssl(["x509", "-in", "server.pem", "-noout", "-enddate"]).trimmingCharacters(in: .newlines).components(separatedBy: "=").last ?? ""
         XCTAssertEqual(formatter.date(from: end.replacingOccurrences(of: "  ", with: " ")), certificate.validUntil)
 
+        // The key alone, as git wants it for a server it's told to trust.
+        let key = try openssl(["x509", "-in", "server.pem", "-noout", "-pubkey"])
+        try Data(key.utf8).write(to: temp.appendingPathComponent("server.pub"))
+        try openssl(["pkey", "-pubin", "-in", "server.pub", "-outform", "DER", "-out", "server.pub.der"])
+        try openssl(["dgst", "-sha256", "-binary", "-out", "server.pin", "server.pub.der"])
+        XCTAssertEqual(certificate.keyPin, "sha256//" + (try Data(contentsOf: temp.appendingPathComponent("server.pin")).base64EncodedString()))
+
         // Past 2049, the date is written in another way.
-        XCTAssertGreaterThan(try make("lange", days: 20000).validUntil, Date(timeIntervalSinceNow: 19_000 * 86400))
-        XCTAssertEqual(try make("ohne", names: nil).names, [])
-        XCTAssertEqual(try make("haus", subject: "/O=Lenes Haus").subject, "Lenes Haus")
-        XCTAssertLessThanOrEqual(try make("lang", subject: "/CN=" + String(repeating: "x", count: 64) + "/O=y").subject.count, 101)
+        XCTAssertGreaterThan(try makeCertificate("lange", days: 20000).validUntil, Date(timeIntervalSinceNow: 19_000 * 86400))
+        XCTAssertEqual(try makeCertificate("ohne", names: nil).names, [])
+        XCTAssertEqual(try makeCertificate("haus", subject: "/O=Lenes Haus").subject, "Lenes Haus")
+        XCTAssertLessThanOrEqual(try makeCertificate("lang", subject: "/CN=" + String(repeating: "x", count: 64) + "/O=y").subject.count, 101)
     }
 
     func testMadeOutByAnAuthority() throws {
-        _ = try make("stelle", subject: "/CN=Haus-CA")
+        _ = try makeCertificate("stelle", subject: "/CN=Haus-CA")
         try openssl(["req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", "s.key", "-subj", "/CN=nas.local", "-config", "stelle.cnf", "-out", "s.csr"])
         try openssl(["x509", "-req", "-in", "s.csr", "-CA", "stelle.pem", "-CAkey", "stelle.key", "-set_serial", "7", "-days", "1", "-out", "s.pem"])
-        let certificate = try read("s")
+        let certificate = try readCertificate("s")
         XCTAssertEqual(certificate.issuer, "Haus-CA")
         XCTAssertEqual(certificate.subject, "nas.local")
         XCTAssertFalse(certificate.isSelfIssued)
     }
 
     func testWhatIsWrongWithIt() throws {
-        let certificate = try make("server", days: 10)
+        let certificate = try makeCertificate("server", days: 10)
         XCTAssertEqual(certificate.flaws(for: "nas.local"), [])
         XCTAssertEqual(certificate.flaws(for: "NAS.local"), [])
         XCTAssertEqual(certificate.flaws(for: "git.heim.example"), [])
@@ -91,7 +74,7 @@ final class ServerCertificateTests: TempDirTestCase {
 
     /// Whatever a server sends, reading it ends well.
     func testBrokenCertificates() throws {
-        let der = try make("server").der
+        let der = try makeCertificate("server").der
         XCTAssertNil(ServerCertificate(der: Data()))
         XCTAssertNil(ServerCertificate(der: Data("<html>".utf8)))
         for length in stride(from: 0, to: der.count, by: 1) { XCTAssertNil(ServerCertificate(der: Data(der.prefix(length)))) }
@@ -105,7 +88,7 @@ final class ServerCertificateTests: TempDirTestCase {
     }
 
     func testTheWritersWordCounts() throws {
-        let first = try make("eins"), server = "nas.local:3000"
+        let first = try makeCertificate("eins"), server = "nas.local:3000"
         XCTAssertEqual(ServerCertificates.check(first, for: server), .unknown)
         XCTAssertEqual(ServerCertificates.check(first, for: server), .unknown, "asking isn't agreeing")
         ServerCertificates.agree(to: first, for: server)
@@ -114,13 +97,13 @@ final class ServerCertificateTests: TempDirTestCase {
         XCTAssertEqual(ServerCertificates.agreed.map(\.server), [server])
 
         // Renewed with the same key: whoever shows it is the same server.
-        let renewed = try make("neu", key: "eins", days: 700)
+        let renewed = try makeCertificate("neu", key: "eins", days: 700)
         XCTAssertNotEqual(renewed.fingerprint, first.fingerprint)
         XCTAssertEqual(ServerCertificates.check(renewed, for: server), .fine)
         XCTAssertEqual(ServerCertificates.agreed.first?.certificate, renewed)
 
         // Another key, whatever else it says.
-        let other = try make("zwei")
+        let other = try makeCertificate("zwei")
         XCTAssertEqual(ServerCertificates.check(other, for: server), .changed(from: renewed))
         XCTAssertEqual(ServerCertificates.check(renewed, for: server), .fine)
         ServerCertificates.agree(to: other, for: server)
@@ -134,7 +117,7 @@ final class ServerCertificateTests: TempDirTestCase {
     /// A server the device trusted by itself doesn't pass for a private one met for the first
     /// time when its certificate is suddenly another (the sign-in page of a hotel's Wi-Fi).
     func testAServerTheDeviceTrusted() throws {
-        let strange = try make("hotel"), server = "git.example.org"
+        let strange = try makeCertificate("hotel"), server = "git.example.org"
         ServerCertificates.trustedByDevice(for: server)
         XCTAssertEqual(ServerCertificates.check(strange, for: server), .changed(from: nil))
         XCTAssertTrue(ServerCertificates.agreed.isEmpty)
@@ -149,7 +132,7 @@ final class ServerCertificateTests: TempDirTestCase {
         let name = "zadur-test-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
-        let certificate = try make("server")
+        let certificate = try makeCertificate("server")
         DefaultsServerCertificates(defaults).remember(KnownCertificate(der: certificate.der), for: "nas.local")
         DefaultsServerCertificates(defaults).remember(KnownCertificate(der: nil), for: "git.example.org")
         let known = DefaultsServerCertificates(defaults).known

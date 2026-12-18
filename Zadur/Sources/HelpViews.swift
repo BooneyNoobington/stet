@@ -197,6 +197,8 @@ enum HelpContent {
 
         **Anmeldung:** mit SSH-Schlüssel oder mit Benutzername und Passwort. Das Passwort liegt im Schlüsselbund dieses Macs.
 
+        **Zertifikat prüfen:** Über https zeigt ein Server ein Zertifikat, an dem Zadur ihn erkennt. Viele private Server stellen es sich selbst aus; dann vergleichst du einmal den Fingerabdruck. Zurücknehmen kannst du das in den Einstellungen (⌘,) unter „Zertifikate“.
+
         **Einrichten:** Buch ▸ Server. **Auf einem zweiten Mac:** Ablage ▸ Buch vom Server holen.
         """),
         HelpTopic(id: "proofs", title: "Signatur und Nachweise", symbol: "checkmark.seal", text: """

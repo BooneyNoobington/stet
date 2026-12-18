@@ -84,6 +84,8 @@ struct BookView: View {
             case .conflicts: ConflictSheet(session: session)
             case .milestone: MilestoneSheet(session: session)
             case .server: ServerSheet(session: session)
+            case .certificate(let untrusted):
+                CertificateSheet(untrusted: untrusted) { Task { await session.trustCertificate(untrusted) } }
             case .export: ExportSheet(session: session)
             case .backup: BackupSheet(session: session)
             }
@@ -157,12 +159,16 @@ struct StatusBar: View {
             if let server = session.syncStatusText {
                 Divider().frame(height: 10)
                 Button {
-                    if case .offline = session.syncState { session.sheet = .server } else { Task { await session.syncNow() } }
+                    switch session.syncState {
+                    case .offline: session.sheet = .server
+                    case .untrustedCertificate(let untrusted): session.sheet = .certificate(untrusted)
+                    default: Task { await session.syncNow() }
+                    }
                 } label: {
                     Label(server, systemImage: serverSymbol)
                 }
                 .buttonStyle(.plain)
-                .help((session.syncStatusDetail ?? "") + "\nKlicken zum Abgleichen")
+                .help((session.syncStatusDetail ?? "") + "\nKlicken zum " + (needsCertificateCheck ? "Prüfen" : "Abgleichen"))
             }
         }
         .font(.caption)
@@ -173,9 +179,14 @@ struct StatusBar: View {
         .background(.bar)
     }
 
+    private var needsCertificateCheck: Bool {
+        if case .untrustedCertificate = session.syncState { true } else { false }
+    }
+
     private var serverSymbol: String {
         switch session.syncState {
         case .offline, .untrusted: "icloud.slash"
+        case .untrustedCertificate: "lock.trianglebadge.exclamationmark"
         case .needsMerge, .serverHasNew: "arrow.down.circle"
         case .syncing: "arrow.triangle.2.circlepath"
         default: "checkmark.icloud"
@@ -226,6 +237,11 @@ struct Banners: View {
                            detail: address) {
                         Button("Kenne ich") { Task { await session.trustServer() } }
                         Button("Nicht abgleichen") { Task { await session.disconnectServer() } }
+                    }
+                case .untrustedCertificate(let untrusted):
+                    Banner(symbol: "lock.trianglebadge.exclamationmark", text: untrusted.localizedDescription,
+                           detail: "Solange wird nicht abgeglichen.") {
+                        Button("Prüfen …") { session.sheet = .certificate(untrusted) }
                     }
                 default:
                     EmptyView()

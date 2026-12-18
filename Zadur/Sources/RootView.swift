@@ -36,6 +36,9 @@ struct RootView: View {
             ImportReportView(report: item.report) { model.importReport = nil }
         }
         .sheet(isPresented: $model.showCloneSheet) { CloneSheet(model: model) }
+        .sheet(item: $model.fetchQuestion) { question in
+            CertificateSheet(untrusted: question.untrusted) { Task { await model.trustAndFetch(question) } }
+        }
         .sheet(isPresented: $model.showWelcome) { WelcomeTour(model: model) }
         .sheet(isPresented: $model.showProblemReport) { ProblemReportSheet() }
         .onAppear { model.openWindowAction = openWindow }

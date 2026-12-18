@@ -209,6 +209,9 @@ targets:
         group: ZadurMobile/Shared
       - path: Zadur/Sources/SignatureSeal.swift
         group: ZadurMobile/Shared
+      # The question about a server's certificate, and the list of those agreed to.
+      - path: Zadur/Sources/CertificateForm.swift
+        group: ZadurMobile/Shared
       # From the icon kit: the plain z (ZadurPlain). The Mac has the z with the period (AppIcon),
       # a small sign that the two apps aren't quite the same.
       - path: Zadur-Icon-Kit/ZadurIcons.xcassets

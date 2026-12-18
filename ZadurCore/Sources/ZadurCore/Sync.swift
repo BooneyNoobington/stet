@@ -39,6 +39,8 @@ public enum SyncError: Error, LocalizedError, Equatable {
     case cannotCreateRepository(String)
     /// The book names a server nobody on this Mac has set up or agreed to.
     case untrustedServer(String)
+    /// The server's certificate isn't one git, this Mac or the writer trusts.
+    case untrustedCertificate(UntrustedCertificate)
 
     public var errorDescription: String? {
         switch self {
@@ -48,6 +50,7 @@ public enum SyncError: Error, LocalizedError, Equatable {
         case .unreachable(let detail): "Der Server ist nicht erreichbar: \(detail)"
         case .unrelatedServer: "Auf dem Server liegt ein anderes Projekt, nicht dieses Buch."
         case .untrustedServer(let address): "Das Buch nennt einen Server, den dieser Mac nicht kennt: \(address)"
+        case .untrustedCertificate(let untrusted): untrusted.localizedDescription
         case .notAZadurBook: "Auf dem Server liegt kein Zadur-Buch."
         }
     }
@@ -63,9 +66,17 @@ public enum SyncError: Error, LocalizedError, Equatable {
         return .unreachable(explain(stderr))
     }
 
+    /// git (or the curl inside it) refused an HTTPS server for its certificate.
+    static func isAboutCertificate(_ stderr: String) -> Bool {
+        let text = stderr.lowercased()
+        return (text.contains("ssl") && text.contains("certificate")) || text.contains("pinned public key")
+    }
+
     /// Turns git/ssh's English error output into something a writer can act on.
     static func explain(_ stderr: String) -> String {
         let text = stderr.lowercased()
+        // Only if Zadur couldn't find out more itself (see `Book.runNetwork`).
+        if isAboutCertificate(stderr) { return "Das Zertifikat des Servers ließ sich nicht prüfen." }
         if text.contains("could not resolve hostname") || text.contains("name or service not known") {
             return "Der Servername ist unbekannt – Adresse prüfen oder Netzwerk/VPN verbinden."
         }
@@ -129,9 +140,7 @@ extension Book {
         {
             var environment = server.environment
             // Only Zadur answers; the user's own credential helper would store the password elsewhere.
-            environment["GIT_CONFIG_COUNT"] = "1"
-            environment["GIT_CONFIG_KEY_0"] = "credential.helper"
-            environment["GIT_CONFIG_VALUE_0"] = ""
+            add([("credential.helper", "")], to: &environment)
             environment["GIT_SSH_COMMAND"] = "\(sshProgram) \(passwordSSHOptions)"
             return (environment, server)
         }
@@ -149,17 +158,16 @@ extension Book {
 
     /// Runs a network command against `url` (default: the book's server).
     func network(_ arguments: [String], url: String? = nil, login: ServerLogin? = nil, allowedStatus: Set<Int32> = [0]) async throws -> Git.Output {
-        let address: String?
+        let addresses: [String]
         if let url {
-            address = url
+            addresses = [url]
         } else {
-            let addresses = await remoteURLs()
+            addresses = await remoteURLs()
             if let unknown = addresses.first(where: { !ServerTrust.store.isTrusted($0) }) { throw SyncError.untrustedServer(unknown) }
-            address = addresses.first
         }
-        let (environment, askpass) = Self.networkEnvironment(for: address, login: login, sshCommand: await ownSSHCommand())
+        let (environment, askpass) = Self.networkEnvironment(for: addresses.first, login: login, sshCommand: await ownSSHCommand())
         defer { askpass?.stop() }
-        let output = try await git.run(arguments, environment: environment, allowedStatus: Set(0...128))
+        let output = try await Self.runNetwork(arguments, with: git, addresses: addresses, environment: environment)
         guard allowedStatus.contains(output.status) else { throw SyncError.from(output.stderr) }
         return output
     }
@@ -368,7 +376,7 @@ extension Book {
         let askpass = environment.askpass
         defer { askpass?.stop() }
         if key != nil, login == nil { probe["GIT_SSH_COMMAND"] = (key?.sshCommand ?? "") + " " + keySSHOptions }
-        let output = try await parent.run(["clone", "--quiet", "--", url, destination.path], environment: probe, allowedStatus: Set(0...128))
+        let output = try await runNetwork(["clone", "--quiet", "--", url, destination.path], with: parent, addresses: [url], environment: probe)
         guard output.status == 0 else { throw SyncError.from(output.stderr) }
         if let login, let endpoint = ServerEndpoint.parse(url) { try? ServerLogins.store.save(login, for: endpoint) }
         guard FileManager.default.fileExists(atPath: destination.appendingPathComponent(Manifest.fileName).path) else {
@@ -380,7 +388,7 @@ extension Book {
         if let key { try await book.use(key) }
         var result = SyncResult()
         try await book.integrateExperiments(current: await book.currentBranch(), result: &result)
-        try await book.git.run(["fetch", "--quiet", remoteName, "+refs/notes/*:refs/notes/\(remoteName)/*"], environment: probe, allowedStatus: Set(0...128))
+        _ = try await runNetwork(["fetch", "--quiet", remoteName, "+refs/notes/*:refs/notes/\(remoteName)/*"], with: book.git, addresses: [url], environment: probe)
         try await book.mergeNotes()
         return book
     }

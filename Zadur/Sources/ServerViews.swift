@@ -15,6 +15,7 @@ struct ServerSheet: View {
     @State private var password = ""
     @State private var stored: ServerLogin?
     @State private var createError: String?
+    @State private var untrusted: UntrustedCertificate?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -112,6 +113,17 @@ struct ServerSheet: View {
             url = session.serverURL ?? ""
             loadStoredLogin()
         }
+        .sheet(item: $untrusted) { question in
+            CertificateSheet(untrusted: question) {
+                ServerCertificates.agree(to: question.certificate, for: question.server)
+                untrusted = nil
+                Task {
+                    await runCheck()
+                    // The book was waiting for this answer, too.
+                    if case .untrustedCertificate = session.syncState { await session.syncNow() }
+                }
+            }
+        }
     }
 
     private var trimmed: String { url.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -183,6 +195,11 @@ struct ServerSheet: View {
                     Label(createError, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
             }
+        case .failure(SyncError.untrustedCertificate(let question)):
+            HStack {
+                Label(question.localizedDescription, systemImage: "lock.trianglebadge.exclamationmark").foregroundStyle(.orange)
+                Button("Prüfen …") { untrusted = question }.controlSize(.small)
+            }
         case .failure(let error):
             Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.orange)
@@ -194,6 +211,7 @@ struct ServerSheet: View {
         isWorking = true
         check = await session.checkServer(trimmed, login: login)
         isWorking = false
+        if case .failure(SyncError.untrustedCertificate(let question))? = check { untrusted = question }
     }
 
     private func createRepository() async {
@@ -208,6 +226,34 @@ struct ServerSheet: View {
         connectError = await session.connectServer(trimmed, login: login)
         isWorking = false
         if connectError == nil { dismiss() }
+    }
+}
+
+/// The question about a server's certificate (`CertificateQuestion`, shared with Zadur mobile).
+struct CertificateSheet: View {
+    let untrusted: UntrustedCertificate
+    let trust: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Zertifikat prüfen").font(.title2).padding([.top, .horizontal], 24)
+            Form { CertificateQuestion(untrusted: untrusted) }
+                .formStyle(.grouped)
+            Divider()
+            HStack(spacing: 12) {
+                Text(untrusted.trustNote).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Abbrechen", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                // Not the default button: return alone never agrees.
+                Button(untrusted.trustTitle, action: trust).fixedSize()
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
+        }
+        .frame(width: 580, height: untrusted.change?.before == nil ? 640 : 720)
     }
 }
 

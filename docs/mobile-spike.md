@@ -134,7 +134,7 @@ Since 2026-12-17 this is the only way to a server besides `http://` and `git://`
 
 ## Certificates of private servers
 
-Most private servers come with a certificate they made out themselves, and the device can't tell whose it is. Until 2026-12-18 such a server couldn't be reached, short of installing the certificate as a profile. Now Zadur asks, once (`ServerCertificate.swift` in ZadurKit, `CertificateViews.swift`):
+Most private servers come with a certificate they made out themselves, and the device can't tell whose it is. Until 2026-12-18 such a server couldn't be reached, short of installing the certificate as a profile. Now Zadur asks, once (`ServerCertificate.swift` in ZadurKit, `CertificateViews.swift`). The Mac has the same rules and words since later that day, with git instead of libgit2 (docs/DESIGN.md §13):
 
 - **The sheet *Zertifikat prüfen*** opens when *Laden*, *Verbinden* or *Abgleichen* meets a certificate the device doesn't trust. It shows the SHA-256 fingerprint as openssl, browsers and the Mac's keychain show it, how to get the right one to compare, who made the certificate out and for which names, and in orange what doesn't fit: expired, not valid yet, for another name. *Diesem Zertifikat vertrauen* keeps it and goes on with what was asked for.
 - **Nothing goes to the server before that.** libgit2 asks about the certificate right after the TLS handshake, before the first request. Refused, the server gets neither the login nor any text.
@@ -339,7 +339,7 @@ Two things about iOS met on the way:
 | `ZadurMobile/Sources/AppModel+Book.swift`, `BookDetailsViews.swift` | The book's details, licence and book pages; changing the quotation marks |
 | `ZadurMobile/Sources/AppModel+Backup.swift`, `BackupViews.swift` | *Sichern unter …* and backups: the folder and its permission, making, listing and restoring |
 | `ZadurMobile/Sources/DetailsViews.swift` | A scene's and a chapter's details (title, status, summary, facts), read and written by `MobileBook.details` / `applyDetails` |
-| `ZadurMobile/Sources/CertificateViews.swift` | The sheet that asks about a server's certificate, and the list of those agreed to |
+| `ZadurMobile/Sources/CertificateViews.swift` | The sheet that asks about a server's certificate. What it says, and the list of those agreed to, are in `Zadur/Sources/CertificateForm.swift`, shared with the Mac |
 | `ZadurMobile/Sources/QuietSync.swift` | Syncing by itself: when, what comes in, what waits for the writer, and how it shows |
 | `ZadurMobile/Sources/LibGit2Options.h` | The app's bridging header: libgit2's timeouts, which Swift can't set |
 | `ZadurMobile/Sources/ServerLogin.swift` | Logins for HTTPS servers in the keychain, one per server; the server's refusals as plain messages |

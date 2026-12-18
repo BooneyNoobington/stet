@@ -63,6 +63,9 @@ public struct ServerCertificate: Equatable {
     /// "AB:CD:…".
     public var fingerprint: String { der.sha256.map { String(format: "%02X", $0) }.joined(separator: ":") }
 
+    /// The server's key alone, as git's `http.pinnedPubkey` takes it.
+    public var keyPin: String { "sha256//" + Data(key).sha256.base64EncodedString() }
+
     /// The same server renewed its certificate: whoever answers with it holds the same key.
     public func hasSameKey(as other: ServerCertificate) -> Bool { key == other.key }
 
@@ -138,6 +141,39 @@ public struct ServerCertificate: Equatable {
         if inet_pton(AF_INET, text, &short) == 1 { return short }
         if inet_pton(AF_INET6, text, &long) == 1 { return long }
         return nil
+    }
+}
+
+/// A server's certificate isn't one this device trusts (made out by the server itself or by an
+/// authority of its own, expired, for another name), and the writer hasn't agreed to it.
+public struct UntrustedCertificate: Error, LocalizedError, Identifiable, Equatable {
+    /// The server used to show another certificate: the one the writer agreed to, or (nil) one
+    /// this device trusted by itself.
+    public struct Change: Equatable {
+        public let before: ServerCertificate?
+        public init(before: ServerCertificate?) { self.before = before }
+    }
+
+    /// With its port unless it's the usual one, as `ServerCertificates` keeps it.
+    public let server: String
+    /// Without the port, as the certificate would name it.
+    public let host: String
+    public let certificate: ServerCertificate
+    /// nil: the first time this device meets the server.
+    public let change: Change?
+    public var id: String { server + certificate.fingerprint }
+
+    public init(server: String, host: String, certificate: ServerCertificate, change: Change?) {
+        self.server = server
+        self.host = host
+        self.certificate = certificate
+        self.change = change
+    }
+
+    public var errorDescription: String? {
+        change == nil
+            ? "Das Zertifikat von \(server) ist hier noch nicht bestätigt."
+            : "\(server) weist sich mit einem anderen Zertifikat aus als bisher."
     }
 }
 

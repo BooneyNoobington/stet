@@ -9,6 +9,10 @@ struct ZadurSettingsView: View {
         TabView {
             ProofSettingsView(settings: .shared)
                 .tabItem { Label("Signatur & Zeitstempel", systemImage: "checkmark.seal") }
+            CertificateList()
+                .formStyle(.grouped)
+                .frame(minHeight: 320)
+                .tabItem { Label("Zertifikate", systemImage: "lock") }
             UpdateSettingsView()
                 .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
         }
