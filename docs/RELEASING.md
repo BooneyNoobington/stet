@@ -79,6 +79,11 @@ It goes onto GitHub together with the DMG and the ZIP (`scripts/publish-release.
 `gh auth login`). It refuses to go on if anything is missing or doesn't fit, as happened with
 1.1.0: that release had no `appcast.xml`, and from then on no installed copy found an update.
 
+If `gh` uses a fine-grained token, it needs this repository under *Only select repositories* and
+*Contents* set to *Read and write* (GitHub's summary calls it "code"). Without it GitHub answers
+`403: Resource not accessible by personal access token`, though `gh auth status` looks fine. Such a
+token expires; editing it on GitHub is enough, `gh` needs no new login for that.
+
 1. Set the new `MARKETING_VERSION` in `project.yml`, write the notes in
    `docs/releases/<version>.md`, commit everything and push it. The build number is the number of
    commits, so a release belongs to exactly one commit.
