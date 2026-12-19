@@ -71,36 +71,42 @@ for installed copies.
 `scripts/release.sh` writes `build/release/appcast.xml` for the ZIP (with `scripts/appcast.sh`,
 which also redoes just the feed if that step failed, without building and notarizing again).
 The first time, macOS asks whether `sign_update` may use the key: choose "Always Allow".
-Upload `appcast.xml` together with the DMG and the ZIP.
+It goes onto GitHub together with the DMG and the ZIP (`scripts/publish-release.sh`, below).
 
 ## Publishing on GitHub
 
-0. Before building: set the new `MARKETING_VERSION` in `project.yml` and commit everything.
-   The build number is the number of commits, so a release built from a clean, committed
-   tree belongs to exactly one commit (`release.sh` warns otherwise).
-1. Push it and tag the commit the release was built from:
+`scripts/publish-release.sh` does the GitHub part with `gh` (`brew install gh`, then once
+`gh auth login`). It refuses to go on if anything is missing or doesn't fit, as happened with
+1.1.0: that release had no `appcast.xml`, and from then on no installed copy found an update.
+
+1. Set the new `MARKETING_VERSION` in `project.yml`, write the notes in
+   `docs/releases/<version>.md`, commit everything and push it. The build number is the number of
+   commits, so a release belongs to exactly one commit.
+2. Build it, signed and notarized (above). GitHub's tests for the commit can run meanwhile.
+3. Save it as a draft. The script checks the files, both signatures, the notarization, the update
+   feed and GitHub's tests, uploads the DMG, the ZIP and `appcast.xml`, and compares GitHub's
+   checksums with the local ones. Nobody else sees a draft, and it can be renewed at will:
 
    ```bash
-   git push origin main
-   git tag -a v0.9.0 -m "Zadur 0.9.0"
-   git push origin v0.9.0
+   scripts/publish-release.sh draft
    ```
 
-2. GitHub ▸ Releases ▸ "Draft a new release", choose the tag, title "Zadur 0.9.0", attach
-   `Zadur-0.9.0.dmg`, `Zadur-0.9.0.zip` and `appcast.xml`, and paste the checksums from
-   `Zadur-0.9.0.sha256`. (The ZIP is what Sparkle downloads; the DMG is for new users.)
-   Leave "Set as the latest release" on and "Set as a pre-release" off, then publish.
-3. Test it the way a club member will: download the DMG on another Mac (or another user
+4. Read the draft on GitHub, then publish it. This asks once more, makes the tag `v<version>` at
+   the commit the release was built from, and checks that installed copies find the update:
+
+   ```bash
+   scripts/publish-release.sh publish
+   ```
+
+5. Test it the way a club member will: download the DMG on another Mac (or another user
    account), open it, drag Zadur to Programme, start it. There must be no warning.
-4. Check that the feed is reachable (it should end in `200`):
 
-   ```bash
-   curl -sIL https://github.com/BooneyNoobington/stet/releases/latest/download/appcast.xml | grep HTTP
-   ```
+`scripts/publish-release.sh check` only looks at what's in `build/release`, and
+`scripts/publish-release.sh feed` asks at any time whether installed copies find an update.
 
 The release notes are what writers read: Sparkle shows the release's GitHub page in its update
 window. Write them in German and without technical terms (what's new, what got fixed), plus one
-line on installing ("DMG öffnen, Zadur in den Ordner Programme ziehen"). The link to hand out is
+line on installing. The script adds the checksums. The link to hand out is
 `https://github.com/BooneyNoobington/stet/releases/latest`; it always shows the newest version.
 
 ### How an update finds its way, and what breaks it

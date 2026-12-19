@@ -26,7 +26,9 @@ if [[ -n "$PROFILE" && "$IDENTITY" == "-" ]]; then
   echo "Notarizing needs a Developer ID signature: set ZADUR_SIGN_IDENTITY." >&2
   exit 1
 fi
-if [[ -n "$(git status --porcelain)" ]]; then
+COMMIT="$(git rev-parse HEAD)"
+CHANGES="$(git status --porcelain)"
+if [[ -n "$CHANGES" ]]; then
   echo "⚠︎ The working tree has uncommitted changes; the release won't match a commit." >&2
 fi
 
@@ -106,6 +108,9 @@ fi
 if ! scripts/appcast.sh; then
   echo "⚠︎ No appcast.xml (update key not available?). Only the feed can be redone: scripts/appcast.sh" >&2
 fi
+
+# Which commit this is, for scripts/publish-release.sh (none if it matches no commit).
+if [[ -z "$CHANGES" ]]; then echo "$COMMIT" > "$OUT/commit"; fi
 
 shasum -a 256 "$OUT/$NAME.dmg" "$OUT/$NAME.zip" | sed "s|$OUT/||" > "$OUT/$NAME.sha256"
 echo "✓ $OUT/$NAME.dmg"

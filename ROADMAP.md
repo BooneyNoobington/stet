@@ -17,8 +17,8 @@ As of 2026-12-19.
 - **Check what Gitea keeps:** whether snapshots and notes (`refs/crea/snapshots/*`, `refs/notes/*`) survive a push to it (DESIGN.md §18).
 
 **Mac**
-- **Fix the failing self-test check** `rightClickOnSelection` in the whole-book self-test. (`wikiAppearances` failed too until 2026-12-18 and passes since, without a fix aimed at it.)
-- **Release 1.2:** *Sichern unter*, private servers with a certificate of their own, the two merge fixes, readers' names on their comments, and the mark for one's own book.
+- **Run the whole-book self-test** once more. Its check `rightClickOnSelection` failed because it clicked beside the selected word (the app was right); it clicks on the word since 2026-12-19, but hasn't run since. (`wikiAppearances` failed too until 2026-12-18 and passes since, without a fix aimed at it.)
+- **Release 1.2.0:** the version is set and the notes are in `docs/releases/1.2.0.md`. Release 1.1.0 lacks `appcast.xml`, so installed copies find no update until 1.2.0 is out; `scripts/publish-release.sh` makes sure no release goes out like that again (docs/RELEASING.md).
 
 **Mobile**
 - **Watch the cursor after a tap:** once, on the simulated iPhone (2026-12-18), a tap at the end of a scene brought up the keyboard but left the cursor at the start. Four attempts to repeat it failed.

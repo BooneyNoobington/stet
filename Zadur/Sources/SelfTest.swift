@@ -971,12 +971,21 @@ enum SelfTest {
         }
         // The real path: a right-click in the editor tells Swift what was clicked, then the
         // native menu opens and gets the wiki items on top.
-        func rightClick(_ selector: String) async -> NSMenu {
+        func rightClick(_ selector: String, on word: String = "") async -> NSMenu {
             _ = try? await editor.call("""
-                const el = document.querySelector(selector); const r = el.getBoundingClientRect();
+                const el = document.querySelector(selector); let r = el.getBoundingClientRect();
+                const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                while (word && texts.nextNode()) {
+                  const at = texts.currentNode.data.indexOf(word);
+                  if (at < 0) continue;
+                  const range = document.createRange();
+                  range.setStart(texts.currentNode, at); range.setEnd(texts.currentNode, at + word.length);
+                  r = range.getBoundingClientRect();
+                  break;
+                }
                 el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2,
                   clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
-                """, ["selector": selector])
+                """, ["selector": selector, "word": word])
             try? await Task.sleep(for: .milliseconds(200))
             let menu = NSMenu()
             menu.addItem(withTitle: "Nachschlagen", action: nil, keyEquivalent: "")
@@ -993,7 +1002,8 @@ enum SelfTest {
               && onName.items.last?.title == "Nachschlagen", "rightClickOnUnderlinedName")
         if let other = candidates.dropFirst(5).first {
             await editor.select(from: other.range.location, to: other.range.location + other.range.length)
-            let onSelection = await rightClick(".cm-content")
+            // On the selected word itself: anywhere else, a right-click means the word under the mouse.
+            let onSelection = await rightClick(".cm-activeLine", on: (prose as NSString).substring(with: other.range))
             // (A name the dictionary doesn't know gets spelling suggestions first.)
             check(onSelection.items.contains { $0.title.hasSuffix("ins Wiki aufnehmen") || $0.title.hasSuffix("im Wiki öffnen") }, "rightClickOnSelection")
         }
