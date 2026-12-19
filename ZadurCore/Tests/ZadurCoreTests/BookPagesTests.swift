@@ -203,7 +203,7 @@ extension ExportTests {
 
     func testCombinedMarkdownWithPages() async throws {
         let book = try await makeBookWithPages()
-        let typst = CombinedMarkdown.build(book, options: ExportOptions(format: .pdfBook), stamp: stamp())
+        let typst = CombinedMarkdown.build(book.content, options: ExportOptions(format: .pdfBook), stamp: stamp())
         XCTAssertTrue(typst.contains(#"zadur-rights: "© 2026 Erika Muster\\\nUmschlag: Paul Beispiel""#), typst)
         XCTAssertTrue(typst.contains(#"zadur-license: "Lizenz: CC BY-SA 4.0 (Namensnennung, Weitergabe unter gleichen Bedingungen): <https://creativecommons.org/licenses/by-sa/4.0/deed.de>""#))
         let dedication = try XCTUnwrap(typst.range(of: "::: {.zadur-dedication title=\"Widmung\"}\n\nFür Mia, die den Leuchtturm kannte.\n\n:::"))
@@ -216,15 +216,15 @@ extension ExportTests {
         XCTAssertFalse(typst.contains("Danksagung"), "an empty page is left out")
         XCTAssertFalse(typst.contains("stimmt das"), "comments are gone from pages too")
 
-        let epub = CombinedMarkdown.build(book, options: ExportOptions(format: .epub), stamp: stamp())
+        let epub = CombinedMarkdown.build(book.content, options: ExportOptions(format: .epub), stamp: stamp())
         XCTAssertTrue(epub.contains(#"rights: "© 2026 Erika Muster · Umschlag: Paul Beispiel · Lizenz: CC BY-SA 4.0 (Namensnennung, Weitergabe unter gleichen Bedingungen): https://creativecommons.org/licenses/by-sa/4.0/deed.de""#), "dc:rights, without Markdown")
         let colophon = try XCTUnwrap(epub.range(of: "# Über diese Ausgabe"))
         XCTAssertTrue(try XCTUnwrap(epub.range(of: "# Nachwort")).lowerBound < colophon.lowerBound)
 
-        let word = CombinedMarkdown.build(book, options: ExportOptions(format: .docx), stamp: stamp())
+        let word = CombinedMarkdown.build(book.content, options: ExportOptions(format: .docx), stamp: stamp())
         XCTAssertTrue(word.contains("::: {custom-style=\"Impressum\"}\n\n© 2026 Erika Muster\\\nUmschlag: Paul Beispiel\n\nLizenz: CC BY-SA 4.0"))
 
-        let markdown = CombinedMarkdown.build(book, options: ExportOptions(format: .markdown), stamp: stamp())
+        let markdown = CombinedMarkdown.build(book.content, options: ExportOptions(format: .markdown), stamp: stamp())
         XCTAssertTrue(markdown.contains("# Nachwort {.unnumbered}\n"), "plain Markdown keeps it simple")
     }
 

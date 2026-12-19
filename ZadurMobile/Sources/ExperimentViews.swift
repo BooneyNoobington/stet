@@ -17,7 +17,9 @@ struct VersionMenuItems: View {
             }
         }
         .pickerStyle(.inline)
+        // The milestone first: with several experiments, the menu's end is below its edge.
         Section {
+            Button("Meilenstein setzen …", systemImage: "flag") { model.versionSheet = .milestone }
             Button("Neues Experiment …", systemImage: "flask") { model.versionSheet = .startExperiment }
             if let current = model.currentExperiment {
                 Button("„\(current.name)“ übernehmen …", systemImage: "arrow.triangle.merge") { model.versionSheet = .adopt(current) }
@@ -46,9 +48,6 @@ struct VersionMenuItems: View {
                     }
                 }
             }
-        }
-        Section {
-            Button("Meilenstein setzen …", systemImage: "flag") { model.versionSheet = .milestone }
         }
     }
 

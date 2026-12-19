@@ -61,6 +61,10 @@ section.zadur-epigraph p {
   text-align: right;
   font-size: 0.94em;
 }
+section.titlepage p.author {
+  text-align: center;
+  text-indent: 0;
+}
 section.titlepage .rights {
   margin-top: 3em;
   font-size: 0.75em;

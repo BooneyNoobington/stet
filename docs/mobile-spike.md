@@ -34,7 +34,7 @@
 
 **Update (2026-12-18, late):** syncing by itself, when a book opens and closes, after saving, and when the app is left, see [Syncing by itself](#syncing-by-itself). Later that day: servers with a certificate of their own, which the writer agrees to once, see [Certificates of private servers](#certificates-of-private-servers).
 
-This is a spike, not a product: no export yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
+This began as a spike and isn't released yet. What comes next is in [ROADMAP.md](../ROADMAP.md).
 
 ## Run it
 
@@ -190,7 +190,7 @@ Both open from the menu under the book's title in the contents (*Statistik*, *Ze
 
 ## Experiments and milestones
 
-The Mac's version menu is in the menu under the book's title: the versions of the book (*Hauptfassung* and the experiments, the open one checked), then *Neues Experiment …*, adopting, shelving and *Meilenstein setzen …*. While an experiment is open, its name with a flask stands under the contents and opens the same menu.
+The Mac's version menu is in the menu under the book's title: the versions of the book (*Hauptfassung* and the experiments, the open one checked), then *Meilenstein setzen …*, *Neues Experiment …*, adopting and shelving. While an experiment is open, its name with a flask stands under the contents and opens the same menu.
 
 - **The same rules:** what an experiment is (a branch `experiments/<name>`, its name in the branch description), shelving (`shelved/`), what it changed, which scenes to copy, milestones and how experiments sync are ZadurKit's (`BookVersions`, `Experiments.swift`), the same code as on the Mac. The `GitEngine` grew what that needs: the current branch, ahead and behind, the merge base, branch descriptions, creating, renaming and switching branches, a fast-forward, and tags.
 - **Starting:** a name, and if something isn't saved yet, whether it goes into the experiment or is first saved as a version of the open one. Choosing another version saves the open one first.
@@ -242,6 +242,17 @@ The Mac's inbox for what readers send back (DESIGN.md §9, folder `feedback/`): 
 - **On an iPhone**, the text ends where the sheet begins, so a comment just inserted and the last lines can be seen, and the format bar stands above the sheet while typing. After an insertion the sheet goes down to half height and the keyboard stays away. SwiftUI ignores the chosen height on the sheet an inspector becomes, so `FeedbackInbox.showText` asks UIKit.
 - **Comparing:** what changed in the open scene since the version that was read, in the history's comparison view, from which that version can also be brought back.
 - **Not on the device:** taking a photo from within the app (Photos has it, or Files), and comments in `.odt` files, which the Mac doesn't read either.
+
+## Export
+
+*Exportieren …* in the menu under the book's title (since 2026-12-19): **PDF – Manuskript**, **PDF – Buch**, **ePUB**, **Word** and **Markdown**, written by ZadurKit itself (`BookExport`, DESIGN.md §11), since iOS can run neither Pandoc nor Typst. OpenDocument stays on the Mac.
+
+- **The Mac's choices and rules:** quotation marks (starting with the book's), scene titles as subheadings, comments and TODOs as Word comments. What's new is saved as a version first, the file names that version, and the Verlauf gets the mark `export/<date>-<format>`, which a later feedback entry can refer to.
+- **Afterwards:** look at the file (iOS shows no ePUB itself; *Bücher* does), share or print it, or put it into Files. The app keeps it only until the next export.
+- **With timestamps on**, the file gets one of its own, and its proof can be saved from the same sheet.
+- **Time**, in the simulator on an M-series Mac, for 74,000 words: the book PDF (542 pages) 2.8 s, the manuscript PDF 1.5 s, ePUB and Word under 0.5 s. A real iPhone or iPad hasn't been timed.
+- Tried on the simulated iPad and iPhone: the sheet, the book PDF page by page, the preview, sharing, Files (the saved file is the exported one, byte for byte), Word with comments, timestamps. Not tried: the ePUB in Apple's Books, and the Word file in Microsoft Word (LibreOffice and Quick Look show it well).
+- **Found on the way:** on an iPhone a large title opens no menu, so *Buch-Details*, *Statistik*, backups and the rest couldn't be reached in a book too short to scroll. The title is small there now too, as on the iPad, with its arrow. *Statistik*, *Zeitleiste* and *Nachweise* stand side by side at the menu's top, so the whole menu fits an iPhone.
 
 ## Scene and chapter details
 
@@ -338,6 +349,7 @@ Two things about iOS met on the way:
 | `ZadurMobile/Sources/Find.swift` | Find and replace in the whole book: the hits, the bar above the text |
 | `ZadurMobile/Sources/AppModel+Book.swift`, `BookDetailsViews.swift` | The book's details, licence and book pages; changing the quotation marks |
 | `ZadurMobile/Sources/AppModel+Backup.swift`, `BackupViews.swift` | *Sichern unter …* and backups: the folder and its permission, making, listing and restoring |
+| `ZadurMobile/Sources/AppModel+Export.swift`, `ExportViews.swift` | *Exportieren …*: saving first, writing the file with ZadurKit's `BookExport`, the mark, the file's timestamp; then looking at it, sharing it, putting it into Files |
 | `ZadurMobile/Sources/DetailsViews.swift` | A scene's and a chapter's details (title, status, summary, facts), read and written by `MobileBook.details` / `applyDetails` |
 | `ZadurMobile/Sources/CertificateViews.swift` | The sheet that asks about a server's certificate. What it says, and the list of those agreed to, are in `Zadur/Sources/CertificateForm.swift`, shared with the Mac |
 | `ZadurMobile/Sources/QuietSync.swift` | Syncing by itself: when, what comes in, what waits for the writer, and how it shows |
@@ -436,7 +448,7 @@ ZadurCore doesn't build for iOS as a whole. I compiled every file for the iOS si
 
 The other 26 compile, but many need `Git` at runtime: `Book`, `Sync`, `Adoption`, `Experiments`, `Importer`, `Proofs`, `Stats`, `HistoryGraph`, `BookCopy`, `Feedback`.
 
-- **ZadurKit** (since 2026-12-17): the portable files are a library of their own in the ZadurCore package (`ZadurCore/Sources/ZadurKit`), built for macOS and iOS. ZadurCore re-exports it, so the Mac app's `import ZadurCore` is unchanged; the app links it (`import ZadurKit`) instead of compiling files by path. In it: `ZadurKit.swift` (`ZadurID`, `TextStats`, `Slug`, `Snapshots`), `Manifest.swift`, `SceneFile.swift`, `Merging.swift`, `WordDiff.swift`, `WikiModel.swift` (split from `Wiki.swift`; it also has the rules for scene, chapter and part facts), `CriticMarkup.swift` (split from `Notes.swift`), `SpellingRules.swift` (from the Mac's `Spelling.swift`), `CoverFile.swift` (from `Cover.swift`), `Rights.swift`, `Typography.swift` (its export part, `Typography.apply`, stayed in `Export.swift`) and `TextSearch.swift`, with Yams. What only ZadurCore needs of them is `package`, what the app needs is `public`.
+- **ZadurKit** (since 2026-12-17): the portable files are a library of their own in the ZadurCore package (`ZadurCore/Sources/ZadurKit`), built for macOS and iOS. ZadurCore re-exports it, so the Mac app's `import ZadurCore` is unchanged; the app links it (`import ZadurKit`) instead of compiling files by path. In it: `ZadurKit.swift` (`ZadurID`, `TextStats`, `Slug`, `Snapshots`), `Manifest.swift`, `SceneFile.swift`, `Merging.swift`, `WordDiff.swift`, `WikiModel.swift` (split from `Wiki.swift`; it also has the rules for scene, chapter and part facts), `CriticMarkup.swift` (split from `Notes.swift`), `SpellingRules.swift` (from the Mac's `Spelling.swift`), `CoverFile.swift` (from `Cover.swift`), `Rights.swift`, `Typography.swift` and `TextSearch.swift`, with Yams. What only ZadurCore needs of them is `package`, what the app needs is `public`.
 - **Ported to libgit2:** `Git` (the subset that's needed) → `GitRepository`; `Book.saveVersion` → `MobileBook.saveVersion`; a reduced `Sync`.
 
 The git engine is behind a small interface since 2026-12-17 (`GitEngine`, DESIGN.md §16): snapshots and a scene's history, statistics from commit trailers, and experiments and milestones are ZadurKit's `BookVersions` in both apps, and timestamps its `BookStamps` (since 2026-12-18). The Mac would keep the git program, iOS would use libgit2, or one day both use libgit2. The Mac's merge rules already are such a part (`Merging.swift`).
@@ -447,7 +459,7 @@ The git engine is behind a small interface since 2026-12-17 (`GitEngine`, DESIGN
 - **Where the working copy lives.** The spike keeps books in the app's own container (`Documents/Books`, visible in Files under *On My iPad › Zadur*). Recommendation: keep it there, not in iCloud Drive. iCloud syncs folders file by file and evicts files to save space ("Optimise Storage"), so a `.git` folder can break the way DESIGN.md warns about for Nextcloud on the Mac. The git server is the sync. The app container is in the device backup.
 - **Merges and conflicts** (solved 2026-12-11): see [Merging](#merging).
 - **Who wrote a version** (solved 2026-12-11). iOS has no git config, so the app has its own name and e-mail, asked for when a book is first open and suggested from the book's last version. Without them, versions fall back to the book's first author with `zadur@localhost`, as on a Mac without git config.
-- **What the spike leaves out.** Export (see licences). Experiments and milestones came on 2026-12-17; signing and timestamps, find, the book's details, copies, backups and the feedback inbox on 2026-12-18.
+- **What the spike left out.** Export came on 2026-12-19 (see [Export](#export)). Experiments and milestones came on 2026-12-17; signing and timestamps, find, the book's details, copies, backups and the feedback inbox on 2026-12-18.
 - **HTTPS.** Works in the simulator (see [Name and token (HTTPS)](#name-and-token-https)). libgit2 uses Apple's SecureTransport here, which Apple deprecated long ago but still ships. libgit2 2.0 is in RC; check whether it keeps SecureTransport. Otherwise use mbedTLS with a CA bundle, or a custom libgit2 transport on `URLSession`.
 - **iOS life cycle** (built 2026-12-18): see [Syncing by itself](#syncing-by-itself). Not tried on a device yet: whether the time iOS gives is enough over mobile data.
 - **Editor** (solved 2026-12-12): the Mac's editor, see [The editor](#the-editor).
@@ -460,5 +472,5 @@ The git engine is behind a small interface since 2026-12-17 (`GitEngine`, DESIGN
   - `deps/xdiff` (diff and merge, from git) carries **LGPL-2.1-or-later** headers, and libgit2's `COPYING` doesn't say whether the linking exception covers it. Other App Store apps ship libgit2 (Working Copy, for example). It's worth a short look before shipping, but it doesn't look like a blocker. I'm not a lawyer.
 - **Yams**: MIT. (libssh2, BSD-3-Clause, and mbedTLS, Apache-2.0, were in the app until 2026-12-17.)
 - **Zadur** itself is GPL-3.0 and the user holds the rights, so they can publish it in the App Store despite the App Store's terms. That only holds while they hold all the rights: contributions from others would need their permission (a CLA).
-- **Pandoc** is GPL without such an exception and **must not go into the iOS app**. iOS can't run programs anyway, so export on iOS needs another route.
+- **Pandoc** is GPL without such an exception and **must not go into the iOS app**. iOS can't run programs anyway, so the app exports with code of its own (see [Export](#export)).
 - Since 2026-12-14 `THIRD-PARTY-NOTICES.md` covers both apps: `scripts/third-party-notices.sh` adds libgit2's `COPYING` (with its bundled parts). The phone shows them under *Über Zadur › Lizenzen*.

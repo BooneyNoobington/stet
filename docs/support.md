@@ -24,6 +24,9 @@ In der App „Dateien“ unter „Auf meinem iPhone › Zadur“, auf dem iPad u
 **Wie sichere ich meine Bücher?**
 Öffne das Buch, tippe auf seinen Titel und dann auf „Kopie und Backups › Backups …“. Wähle einen Ordner, der nicht nur auf diesem Gerät liegt, zum Beispiel in iCloud Drive. Schalte „Einmal am Tag von selbst“ ein, dann legt Zadur dort jeden Tag, an dem du schreibst, eine ZIP-Datei mit dem ganzen Buch ab. Zurück holst du ein Buch in den Einstellungen der Bücherliste mit „Backup wiederherstellen …“. Das geht auch mit Backups vom Mac.
 
+**Wie bekomme ich mein Buch als PDF, E-Book oder Word-Datei?**
+Öffne das Buch, tippe auf seinen Titel und dann auf „Exportieren …“. Es gibt ein PDF als Manuskript zum Ausdrucken, ein PDF im Buchsatz, ein E-Book (ePUB), eine Word-Datei und reines Markdown. Die fertige Datei kannst du ansehen, teilen oder in „Dateien“ sichern. Ein E-Book teilst du zum Lesen mit der App „Bücher“. Zadur sichert vor jedem Export eine Version. Der Verlauf zeigt dir später, welcher Text in der Datei steht.
+
 **Wie verbinde ich einen Server?**
 Lege auf dem Server ein leeres Repository an, ohne README. Bei Gitea geht das über „Neues Repository“. Tippe dann in Zadur bei deinem Buch auf „Mit Server verbinden“ und gib die Adresse des Repositorys ein, die mit `https://` beginnt. Du meldest dich mit deinem Benutzernamen und einem Zugangs-Token an. Das Token legst du in Gitea unter Einstellungen › Anwendungen an.
 

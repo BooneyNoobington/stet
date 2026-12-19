@@ -282,6 +282,18 @@ extension BookVersions {
         .sorted { ($0.date, $1.tag) > ($1.date, $0.tag) }
     }
 
+    /// Marks the version an export shows: annotated tag `export/<date>-<format>`. Returns its name.
+    @discardableResult
+    public func markExport(_ format: ExportFormat, fileName: String, fallbackName: String, date: Date = Date()) async throws -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let slug = "\(formatter.string(from: date))-\(format.tagName)"
+        let name = Self.exportTagPrefix + (await uniqueName(slug, among: ["tags/" + Self.exportTagPrefix]))
+        try await engine.createTag(name, at: "HEAD", message: "Export: \(format.label)\n\nDatei: \(fileName)\n", fallbackName: fallbackName)
+        return name
+    }
+
     /// Marks the current version with a milestone, after `save` saved pending changes.
     @discardableResult
     public func setMilestone(name: String, note: String? = nil, fallbackName: String, save: () async throws -> Void) async throws -> Milestone? {

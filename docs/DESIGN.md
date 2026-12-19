@@ -354,8 +354,8 @@ Free-form notes …
 |---|---|---|
 | PDF – Manuskript | Pandoc → Typst (`Resources/manuscript.typ`) | A4, Times 12 pt, generous line spacing, first-line indent; title page with name and word count; header "Name · Titel · Seite" and the version line in the footer of **every** page |
 | PDF – Buch | Pandoc → Typst (`Resources/book.typ`) | 13.5 × 21 cm, Iowan Old Style 10.5 pt, justified with hyphenation; running heads (author on even pages, chapter on odd pages, none on chapter openings and on left-hand pages left empty before a right-hand start); chapters start on right-hand pages; cover page, title page and imprint with the statement, the licence and the version; dedication and motto each on a right-hand page of their own |
-| ePUB | Pandoc (epub3) | TOC, cover, the book's own CSS followed by Zadur's (`Resources/epub.css`), colophon with the statement, the licence and the version; `dc:rights`; book pages with their EPUB types (`dedication`, `epigraph`, `afterword` …), dedication and motto without a heading and not in the TOC |
-| Word / ODT | Pandoc with `Resources/reference.docx` | Times 12 pt, 1.5 line spacing, centred "Szenenwechsel" style; version line under the title. Optionally comments/TODOs as real Word comments (author from `@Name:`) |
+| ePUB | Pandoc (epub3) | TOC, cover, the book's own CSS followed by Zadur's (`epub.css`), colophon with the statement, the licence and the version; `dc:rights`; book pages with their EPUB types (`dedication`, `epigraph`, `afterword` …), dedication and motto without a heading and not in the TOC |
+| Word / ODT | Pandoc with `reference.docx` (ODT without it) | A4, Times 12 pt, 1.5 line spacing, styles of their own for scene breaks ("Szenenwechsel"), imprint, dedication and motto; version line under the title. Optionally comments/TODOs as real Word comments (author from `@Name:`) |
 | Markdown | Zadur itself | the combined Markdown |
 
 Pipeline:
@@ -366,12 +366,25 @@ Pipeline:
    - parts and chapters as headings
    - scene breaks per target: a Typst `#scenebreak()`, `<p class="scene-break">⁂</p>`, the Word style "Szenenwechsel", or `* * *`
    - comments removed, or turned into Pandoc comment spans for docx/odt
-   - optional scene titles
+   - optional scene titles, always one level below any chapter's, so they begin no page of their own
 3. **Typography for the chosen quote style** (the export sheet starts with the book's; »« / „“ / “” / unverändert): every quotation mark, straight or in another style, → that style by context, apostrophe ’, ` -- ` → ` – `, `...` → `…`. Same rules as typing in the editor and "Anführungszeichen angleichen"; CriticMarkup and `***` lines are left alone. The writer's text isn't changed, only the export.
 4. **Pandoc runs with `--from=markdown-smart`** and a Lua filter (`Resources/zadur.lua`): links without a target become their text, and images whose file is missing become their caption. A real manuscript's early version had `[<!-- … -->]()`, which Typst refuses.
 5. **Every export is tagged** `export/<date>-<format>` (annotated, with the file name). The history shows these marks; the writer's own milestones take precedence.
 
 Tools: Zadur's own copies of Pandoc and Typst (loaded on demand, see §2), otherwise Homebrew's (`/opt/homebrew/bin`, `/usr/local/bin`) or anything on the `PATH`. If one is missing, the sheet offers to load it.
+
+### Without Pandoc and Typst: Zadur's own export
+
+Zadur mobile (since 2026-12-19) can't use either: iOS runs no other programs, and Pandoc's licence keeps it out of an App Store app. So ZadurKit writes the files itself (`BookExport`), with the same rules, the same look and nothing to download. It makes everything but ODT; LibreOffice opens the Word file too. It builds for the Mac as well, where its tests run, but the Mac app still exports with Pandoc and Typst. If the new export proves itself, the Mac can switch to it.
+
+- **One outline for every format** (`BookOutline`): the book's parts, chapters, scenes and pages in their order, without scenes that are only planned. The combined Markdown above is built from it too.
+- **Reading the Markdown** (`BookDocument`): Foundation's parser (CommonMark with GitHub's additions). HTML is dropped; an image becomes its caption, as on the Mac; a table's cells become lines of text. Footnotes aren't in that Markdown and stay as they're written, where Pandoc sets them as footnotes; the editor doesn't offer any.
+- **ePUB** (`EPUBWriter`): the file names and classes are Pandoc's, so a book's own stylesheet fits both. The same version always makes the same file.
+- **Word** (`WordWriter`): fills in the same template. Comments keep their place and author, and the feedback inbox can read them back.
+- **PDF** (`BookTypesetter`, `LineBreaker`): CoreText, with the measures of the two Typst templates and the system's hyphenation. Line breaks are chosen for a whole paragraph at once (after Knuth and Plass, as Typst does), so the spaces stay even and hyphens are rare. No paragraph leaves a single line at the foot or the head of a page. Titles over several lines are balanced. The PDF has the chapters as its contents and working links.
+- **What differs from the Mac's PDFs:** where exactly lines and pages break. Page numbers can't be compared between the two.
+
+The templates both exports share (`epub.css`, `reference.docx`) are in `ZadurKit/Templates`, the ones for Pandoc and Typst in `ZadurCore/Resources`.
 
 ## 12. Backup
 
@@ -490,9 +503,10 @@ creative_writing_app/
 │   ├── ZadurKit    for the Mac and Zadur mobile: Crea format, manifest, scenes, word diff,
 │   │               merge rules, wiki model, comments, spelling rules, covers, licences,
 │   │               versions behind the git engine, signatures, timestamps, proofs,
-│   │               search, the list of unknown words, ZIPs, copies and backups
+│   │               search, the list of unknown words, ZIPs, copies and backups,
+│   │               export without other programs (§11)
 │   └── ZadurCore   the Mac's, re-exports ZadurKit: books with the git program, history, sync,
-│                   export, import, signing, sync-location and health checks
+│                   export with Pandoc and Typst, import, signing, sync-location and health checks
 ├── Zadur/          macOS app: SwiftUI shell + WKWebView hosting editor/dist (Xcode project via XcodeGen)
 └── ZadurMobile/    iPad/iPhone app: SwiftUI + libgit2 + ZadurKit (docs/mobile-spike.md)
 ```

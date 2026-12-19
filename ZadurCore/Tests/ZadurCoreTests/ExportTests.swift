@@ -117,7 +117,7 @@ final class ExportTests: TempDirTestCase {
 
     func testCombinedMarkdownPerTarget() async throws {
         let book = try await makeBook()
-        let typst = CombinedMarkdown.build(book, options: ExportOptions(format: .pdfBook), stamp: stamp())
+        let typst = CombinedMarkdown.build(book.content, options: ExportOptions(format: .pdfBook), stamp: stamp())
         XCTAssertTrue(typst.hasPrefix("---\ntitle: \"Der Leuchtturm\"\n"))
         XCTAssertTrue(typst.contains("zadur-version: \"abcdef1\""))
         XCTAssertTrue(typst.contains("zadur-words: \"1.234\""), "numbers stay text")
@@ -132,13 +132,13 @@ final class ExportTests: TempDirTestCase {
 
         XCTAssertTrue(typst.contains("> Pegel: 4,20 Meter.\n>\n> *Tendenz steigend.*"), "quotes stay Markdown quotes")
 
-        let html = CombinedMarkdown.build(book, options: ExportOptions(format: .epub), stamp: stamp())
+        let html = CombinedMarkdown.build(book.content, options: ExportOptions(format: .epub), stamp: stamp())
         XCTAssertTrue(html.contains(#"<p class="scene-break">⁂</p>"#))
         XCTAssertTrue(html.contains("Fassung abcdef1 vom"))
 
         var withTitles = ExportOptions(format: .pdfManuscript, quotes: .guillemets)
         withTitles.sceneTitles = true
-        let titled = CombinedMarkdown.build(book, options: withTitles, stamp: stamp())
+        let titled = CombinedMarkdown.build(book.content, options: withTitles, stamp: stamp())
         XCTAssertTrue(titled.contains("## Am Anleger {.unnumbered .scene-title}"))
         XCTAssertTrue(titled.contains("»Wo ist der Wärter?«"))
     }
@@ -147,7 +147,7 @@ final class ExportTests: TempDirTestCase {
         let book = try await makeBook()
         var options = ExportOptions(format: .docx)
         options.commentsAsAnnotations = true
-        let text = CombinedMarkdown.build(book, options: options, stamp: stamp())
+        let text = CombinedMarkdown.build(book.content, options: options, stamp: stamp())
         XCTAssertTrue(text.contains(#"[Zu direkt?]{.comment-start id="0" author="Gisela""#))
         XCTAssertTrue(text.contains(#"[TODO: Uhrzeit prüfen]{.comment-start id="1" author="Erika Muster""#))
         XCTAssertTrue(text.contains(#"Die Lichter waren verschwunden.[]{.comment-end id="1"}"#))

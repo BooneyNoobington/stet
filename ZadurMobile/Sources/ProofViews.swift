@@ -180,7 +180,7 @@ private struct ProofSections: View {
 }
 
 /// Makes a proof folder and asks in which place (Files) it should go.
-private struct SaveProofSection: View {
+struct SaveProofSection: View {
     let title: String
     let make: () async throws -> URL
     @State private var folder: URL?

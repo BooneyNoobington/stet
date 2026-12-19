@@ -1,6 +1,6 @@
 # Datenschutz bei Zadur für iPhone und iPad
 
-Stand: 18. Dezember 2026
+Stand: 19. Dezember 2026
 
 ## Kurz gesagt
 
@@ -11,6 +11,8 @@ Zadur sammelt keine Daten über dich. Die App zeigt keine Werbung, misst nicht, 
 Deine Bücher liegen auf deinem Gerät, in der App „Dateien“ unter „Zadur“. Das Backup deines Geräts (iCloud oder Computer) sichert sie mit, so wie du es in den Einstellungen deines Geräts eingerichtet hast.
 
 Zadur selbst legt Backups nur an, wenn du auf „Jetzt sichern“ tippst oder sie unter „Backups …“ einschaltest. Sie landen in Zadurs eigenem Ordner oder in einem, den du auswählst. Liegt der in iCloud Drive oder bei einem anderen Dienst, überträgt dieser Dienst die Dateien. Ein Backup enthält das ganze Buch und ist nicht verschlüsselt.
+
+Exportierst du ein Buch, entsteht die Datei auf deinem Gerät. Sie geht nur dorthin, wo du sie sicherst oder teilst.
 
 Verbindest du ein Buch mit einem Server, schickt Zadur das Buch nur an diesen Server, dessen Adresse du selbst eingibst. Wer diesen Server betreibt, kann die Bücher dort lesen.
 

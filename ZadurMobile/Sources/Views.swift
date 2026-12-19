@@ -414,6 +414,7 @@ struct BookView: View {
     @State private var showsSpelling = false
     @State private var showsSaveCopy = false
     @State private var showsBackups = false
+    @State private var showsExport = false
     @State private var asksForAuthor = false
     @State private var deleting: SceneRow?
     /// The contents beside the text, also upright (`.automatic` would hide them there).
@@ -500,17 +501,21 @@ struct BookView: View {
             .onSubmit(of: .search) { Task { await find.submit() } }
             .navigationTitle(model.bookTitle ?? "")
             // Tap the book's title: what's about the whole book, and its versions (the Mac's
-            // version menu).
+            // version menu). Inline, also on iPhone: a large title there opens no menu.
+            .navigationBarTitleDisplayMode(.inline)
             .toolbarTitleMenu {
                 Section {
+                    // Side by side, and copies and backups together in one line: the menu is only so
+                    // high, above all on iPhone, and what's below its edge isn't found.
+                    ControlGroup {
+                        Button("Statistik", systemImage: "chart.bar") { showsStats = true }
+                        Button("Zeitleiste", systemImage: "calendar") { showsTimeline = true }
+                        Button("Nachweise", systemImage: "checkmark.seal") { showsProofs = true }
+                    }
                     Button("Buch-Details …", systemImage: "book.closed") { showsBookDetails = true }
-                    Button("Statistik", systemImage: "chart.bar") { showsStats = true }
-                    Button("Zeitleiste", systemImage: "calendar") { showsTimeline = true }
                     Button("Rechtschreibung", systemImage: "textformat.abc") { showsSpelling = true }
                     Button(model.openFeedbackCount == 0 ? "Feedback" : "Feedback (\(model.openFeedbackCount) offen)", systemImage: "tray") { model.showFeedback() }
-                    Button("Nachweise", systemImage: "checkmark.seal") { showsProofs = true }
-                    // Together in one line: the menu is only so high, and what's below its edge
-                    // isn't found.
+                    Button("Exportieren …", systemImage: "square.and.arrow.up") { showsExport = true }
                     Menu("Kopie und Backups", systemImage: "archivebox") {
                         Button("Sichern unter …", systemImage: "plus.square.on.square") { showsSaveCopy = true }
                         Button("Backups …", systemImage: "archivebox") { showsBackups = true }
@@ -662,6 +667,7 @@ struct BookView: View {
         .sheet(isPresented: $showsSpelling) { SpellingSheet() }
         .sheet(isPresented: $showsSaveCopy) { SaveCopySheet() }
         .sheet(isPresented: $showsBackups) { BackupSheet() }
+        .sheet(isPresented: $showsExport) { ExportSheet() }
         .sheet(item: $model.versionSheet) { VersionSheetView(sheet: $0) }
         .sheet(isPresented: $model.showsWiki) { WikiSheet() }
         .sheet(isPresented: $model.showsComments, onDismiss: { model.commentsClosed() }) { CommentsSheet() }

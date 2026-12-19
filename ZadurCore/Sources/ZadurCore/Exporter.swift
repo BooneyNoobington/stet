@@ -49,6 +49,7 @@ public enum Exporter {
     }
 
     static func resource(_ name: String) throws -> URL {
+        if let shared = ExportTemplate.url(name) { return shared }
         guard let url = Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Resources") else {
             throw ExportError.missingResource(name)
         }
@@ -83,7 +84,7 @@ public enum Exporter {
             extra["zadur-cover"] = name
         }
 
-        let markdown = CombinedMarkdown.build(book, options: options, stamp: stamp, extra: extra)
+        let markdown = CombinedMarkdown.build(book.content, options: options, stamp: stamp, extra: extra)
         let source = work.appendingPathComponent("buch.md")
         try Data(markdown.utf8).write(to: source)
         let output = work.appendingPathComponent("ausgabe." + options.format.fileExtension)
@@ -169,15 +170,11 @@ public enum Exporter {
 extension Book {
     public static let exportPrefix = BookVersions.exportTagPrefix
 
+    /// What an export needs of this book.
+    public var content: BookContent { BookContent(manifest: manifest, folder: url, readScene: readScene) }
+
     /// Marks the exported version: annotated tag `export/<date>-<format>`.
     func tagExport(_ format: ExportFormat, fileName: String) async throws -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        let slug = "\(formatter.string(from: Date()))-\(format.tagName)"
-        let name = Self.exportPrefix + (await versions.uniqueName(slug, among: ["tags/" + Self.exportPrefix]))
-        let message = "Export: \(format.label)\n\nDatei: \(fileName)\n"
-        try await git.createTag(name, at: "HEAD", message: message, fallbackName: manifest.authors.first ?? "Zadur")
-        return name
+        try await versions.markExport(format, fileName: fileName, fallbackName: manifest.authors.first ?? "Zadur")
     }
 }

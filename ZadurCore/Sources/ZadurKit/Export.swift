@@ -41,7 +41,7 @@ public enum ExportFormat: String, CaseIterable, Identifiable {
     }
 
     /// Short name for the export tag (`export/2026-11-20-pdf-manuskript`).
-    var tagName: String {
+    package var tagName: String {
         switch self {
         case .pdfManuscript: "pdf-manuskript"
         case .pdfBook: "pdf-buch"
@@ -52,8 +52,9 @@ public enum ExportFormat: String, CaseIterable, Identifiable {
         }
     }
 
-    var needsTypst: Bool { self == .pdfManuscript || self == .pdfBook }
-    var needsPandoc: Bool { self != .markdown }
+    /// On the Mac, which makes its files with Pandoc and Typst.
+    package var needsTypst: Bool { self == .pdfManuscript || self == .pdfBook }
+    package var needsPandoc: Bool { self != .markdown }
     public var supportsWordComments: Bool { self == .docx || self == .odt }
 }
 
@@ -102,6 +103,8 @@ public struct ExportOptions: Equatable {
         self.format = format
         self.quotes = quotes
     }
+
+    var keepsComments: Bool { commentsAsAnnotations && format.supportsWordComments }
 }
 
 /// Which version an export shows.
@@ -110,6 +113,13 @@ public struct ExportStamp: Equatable {
     public var date: Date
     public var versionName: String
     public var words: Int
+
+    public init(commit: String, date: Date, versionName: String, words: Int) {
+        self.commit = commit
+        self.date = date
+        self.versionName = versionName
+        self.words = words
+    }
 
     public var shortCommit: String { String(commit.prefix(7)) }
 
@@ -120,8 +130,89 @@ public struct ExportStamp: Equatable {
     }
 
     public var line: String {
-        let version = versionName == "Hauptfassung" ? "" : " (\(versionName))"
+        let version = versionName == BookVersions.mainVersionName ? "" : " (\(versionName))"
         return "Fassung \(shortCommit)\(version) vom \(dateText)"
+    }
+}
+
+// MARK: - What goes into an export
+
+/// What an export needs of a book; the Mac's `Book` and Zadur mobile's book each give one.
+public struct BookContent {
+    public let manifest: Manifest
+    /// The book's folder, for its cover and stylesheet.
+    public let folder: URL
+    public let readScene: (String) throws -> SceneFile
+
+    public init(manifest: Manifest, folder: URL, readScene: @escaping (String) throws -> SceneFile) {
+        self.manifest = manifest
+        self.folder = folder
+        self.readScene = readScene
+    }
+}
+
+/// The finished book's parts in their order, with their scenes still as Markdown: book pages in
+/// front, parts and chapters, book pages at the back. Every format is made from it.
+struct BookOutline {
+    struct Scene: Equatable {
+        /// Only if the export shows scene titles.
+        var title: String?
+        var body: String
+    }
+
+    struct Section: Equatable {
+        enum Role: Equatable { case part, chapter, page(PageKind) }
+        var role: Role
+        /// 1, or 2 for the chapters of a book with parts.
+        var level = 1
+        /// What it's called, also if that isn't shown (a dedication).
+        var name: String
+        /// What stands above it; nil for a dedication, a motto and a page without a title.
+        var heading: String?
+        var isInPart = false
+        var scenes: [Scene] = []
+    }
+
+    private(set) var sections: [Section] = []
+    let hasParts: Bool
+
+    init(_ content: BookContent, options: ExportOptions) {
+        let manifest = content.manifest
+        hasParts = manifest.structure.contains { if case .part = $0 { true } else { false } }
+
+        /// Nil if there's nothing to show: a scene that's only planned, or only a note to oneself.
+        func scene(_ id: String, withTitle: Bool) -> (title: String?, scene: Scene)? {
+            guard let file = try? content.readScene(id) else { return nil }
+            let body = file.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = withTitle ? file.title : nil
+            let shown = options.keepsComments ? body : TextStats.stripComments(body).trimmingCharacters(in: .whitespacesAndNewlines)
+            return shown.isEmpty && title == nil ? nil : (file.title, Scene(title: title, body: body))
+        }
+
+        func page(_ page: BookPage) -> Section? {
+            guard let found = scene(page.sceneID, withTitle: false) else { return nil }
+            let kind = page.pageKind
+            let name = found.title ?? kind.title(language: manifest.language)
+            let isUntitled = !kind.hasHeading || (kind == .page && found.title == nil)
+            return Section(role: .page(kind), name: name, heading: isUntitled ? nil : name, scenes: [found.scene])
+        }
+
+        func chapter(_ chapter: Chapter, isInPart: Bool) -> Section {
+            Section(role: .chapter, level: hasParts ? 2 : 1, name: chapter.title, heading: chapter.title, isInPart: isInPart,
+                    scenes: chapter.sceneIDs.compactMap { scene($0, withTitle: options.sceneTitles)?.scene })
+        }
+
+        sections += manifest.front.compactMap(page)
+        for node in manifest.structure {
+            switch node {
+            case .chapter(let single):
+                sections.append(chapter(single, isInPart: false))
+            case .part(let part):
+                sections.append(Section(role: .part, name: part.title, heading: part.title))
+                sections += part.chapters.map { chapter($0, isInPart: true) }
+            }
+        }
+        sections += manifest.back.compactMap(page)
     }
 }
 
@@ -141,37 +232,32 @@ public enum CombinedMarkdown {
         }
     }
 
-    public static func build(_ book: Book, options: ExportOptions, stamp: ExportStamp, extra: [String: String] = [:]) -> String {
-        let target = target(for: options.format)
-        var blocks: [String] = [metadata(book.manifest, options: options, stamp: stamp, extra: extra)]
+    public static func build(_ content: BookContent, options: ExportOptions, stamp: ExportStamp, extra: [String: String] = [:]) -> String {
+        let target = target(for: options.format), manifest = content.manifest
+        let outline = BookOutline(content, options: options)
+        var blocks: [String] = [metadata(manifest, options: options, stamp: stamp, extra: extra)]
         var commentID = 0
-        let hasParts = book.manifest.structure.contains { if case .part = $0 { return true } else { return false } }
 
         func prose(_ body: String) -> String {
             // Typography first: the comment spans added afterwards carry attributes in straight quotes.
             let text = Typography.apply(body, quotes: options.quotes)
-            return options.commentsAsAnnotations && target == .wordProcessor
-                ? annotations(text, author: book.manifest.authors.first ?? "Zadur", nextID: &commentID)
+            return options.keepsComments
+                ? annotations(text, author: manifest.authors.first ?? "Zadur", nextID: &commentID)
                 : TextStats.stripComments(text)
         }
 
         // A book page (Crea §3.4): with a heading like a chapter's, or (dedication, motto) on a
         // page of its own, which zadur.lua sets for each format.
-        func pageBlocks(_ page: BookPage) {
-            guard let scene = try? book.readScene(page.sceneID) else { return }
-            let body = scene.body.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !body.isEmpty else { return }
-            let kind = page.pageKind
-            let title = scene.title ?? (kind == .page ? nil : kind.title(language: book.manifest.language))
-            if kind.hasHeading, let title {
+        func pageBlocks(_ page: BookOutline.Section, _ kind: PageKind) {
+            let text = page.scenes.map { prose($0.body) }
+            if let heading = page.heading {
                 let type = kind.epubType.map { " epub:type=\($0)" } ?? ""
-                blocks.append("# " + escapeHeading(title) + (target == .markdown ? " {.unnumbered}" : " {.unnumbered .zadur-page\(type)}"))
-                blocks.append(prose(body))
+                blocks.append("# " + escapeHeading(heading) + (target == .markdown ? " {.unnumbered}" : " {.unnumbered .zadur-page\(type)}"))
+                blocks += text
             } else {
                 let name = kind.hasHeading ? "untitled" : kind.rawValue
-                let label = (title ?? kind.title(language: book.manifest.language)).replacingOccurrences(of: "\"", with: "'")
-                blocks.append("::: {.zadur-\(name) title=\"\(label)\"}")
-                blocks.append(prose(body))
+                blocks.append("::: {.zadur-\(name) title=\"\(page.name.replacingOccurrences(of: "\"", with: "'"))\"}")
+                blocks += text
                 blocks.append(":::")
             }
         }
@@ -179,42 +265,36 @@ public enum CombinedMarkdown {
         if target == .wordProcessor {
             // No template page for the imprint: the statement and the licence under the title.
             blocks.append("::: {custom-style=\"Impressum\"}")
-            blocks.append(markdownLines(book.manifest.rightsStatement(fallbackYear: stamp.year)))
-            blocks.append(BookLicense.statement(book.manifest.license, language: book.manifest.language))
+            blocks.append(markdownLines(manifest.rightsStatement(fallbackYear: stamp.year)))
+            blocks.append(BookLicense.statement(manifest.license, language: manifest.language))
             blocks.append(":::")
         }
-        book.manifest.front.forEach(pageBlocks)
 
-        func chapterBlocks(_ chapter: Chapter, level: Int) {
-            blocks.append(String(repeating: "#", count: level) + " " + escapeHeading(chapter.title))
-            var first = true
-            for id in chapter.sceneIDs {
-                guard let scene = try? book.readScene(id) else { continue }
-                let body = scene.body.trimmingCharacters(in: .whitespacesAndNewlines)
-                if body.isEmpty && scene.title == nil { continue }
-                if !first { blocks.append(sceneBreak(target, format: options.format)) }
-                first = false
-                if options.sceneTitles, let title = scene.title {
-                    blocks.append(String(repeating: "#", count: level + 1) + " " + escapeHeading(title) + " {.unnumbered .scene-title}")
+        // A scene's title is smaller than a chapter's, also in books without parts: there a second
+        // level would begin a page in the templates for print and e-books.
+        func sceneHeading(_ section: BookOutline.Section) -> String {
+            String(repeating: "#", count: target == .typst || target == .html ? 3 : section.level + 1) + " "
+        }
+
+        for section in outline.sections {
+            switch section.role {
+            case .page(let kind):
+                pageBlocks(section, kind)
+            case .part:
+                blocks.append("# " + escapeHeading(section.name) + " {.part}")
+            case .chapter:
+                blocks.append(String(repeating: "#", count: section.level) + " " + escapeHeading(section.name))
+                for (index, scene) in section.scenes.enumerated() {
+                    if index > 0 { blocks.append(sceneBreak(target, format: options.format)) }
+                    if let title = scene.title { blocks.append(sceneHeading(section) + escapeHeading(title) + " {.unnumbered .scene-title}") }
+                    blocks.append(prose(scene.body))
                 }
-                blocks.append(prose(body))
             }
         }
-
-        for node in book.manifest.structure {
-            switch node {
-            case .chapter(let chapter):
-                chapterBlocks(chapter, level: hasParts ? 2 : 1)
-            case .part(let part):
-                blocks.append("# " + escapeHeading(part.title) + " {.part}")
-                for chapter in part.chapters { chapterBlocks(chapter, level: 2) }
-            }
-        }
-        book.manifest.back.forEach(pageBlocks)
         if target == .html {
             blocks.append("# Über diese Ausgabe {.unnumbered .colophon}")
-            blocks.append(markdownLines(book.manifest.rightsStatement(fallbackYear: stamp.year)))
-            blocks.append(BookLicense.statement(book.manifest.license, language: book.manifest.language))
+            blocks.append(markdownLines(manifest.rightsStatement(fallbackYear: stamp.year)))
+            blocks.append(BookLicense.statement(manifest.license, language: manifest.language))
             blocks.append(stamp.line + ". Gesetzt mit Zadur.")
         }
         return blocks.joined(separator: "\n\n") + "\n"
